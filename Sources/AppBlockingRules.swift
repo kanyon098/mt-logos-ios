@@ -68,6 +68,11 @@ struct AppBlockRule: Codable, Hashable {
     /// Tier 4. Only meaningful once cooldownMinutes is set.
     var sessionLimitMinutes: Int? = nil
 
+    /// 2026-11-29: which known site this app belongs to, and whether the rule also applies to that site's web domains.
+    var siteId: String? = nil
+    var alsoWebsite: Bool? = nil
+    var websiteOn: Bool { alsoWebsite == true && siteId != nil }
+
     var isFullyBlocked: Bool { unlockWindows.isEmpty && location == nil }
 
     /// Clears any tier whose prerequisite tier is no longer set — keeps a rule from
@@ -115,6 +120,8 @@ private func locationIsTighterOrEqual(old: AppBlockRule, new: AppBlockRule) -> B
 }
 
 func appBlockRuleIsTighterOrEqual(from old: AppBlockRule, to new: AppBlockRule) -> Bool {
+    // 2026-11-29: turning the website part off, or switching it to a different site, is a loosening.
+    if old.websiteOn && (!new.websiteOn || old.siteId != new.siteId) { return false }
     if new.isFullyBlocked { return true }    // going fully blocked is always fine
     if old.isFullyBlocked { return false }    // had nothing, now has something — a loosening
     guard locationIsTighterOrEqual(old: old, new: new) else { return false }
