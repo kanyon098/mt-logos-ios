@@ -411,3 +411,45 @@ struct ClockIntegrityGuard {
         defaults?.set(continuousUptime(), forKey: cuptimeKey)
     }
 }
+
+/// Shield reconciler (2026-11-29). Root cause of "unlocked window, shield still up": time-only rules were only
+/// ever lifted by the monitor extension's intervalDidStart at the window START boundary, and applyRule() /
+/// reapplySavedShield() re-shield an app unconditionally. A rule saved, or the app opened, after the boundary
+/// therefore left the shield up until the next day's start. This computes, from the saved rules and the current
+/// time, what every app's shield should be right now and applies it. Called on app foreground, launch, after
+/// every rule save, and on every monitor extension wake. It lifts ONLY when every condition allows (not
+/// fully blocked, no clock-tamper flag, inside a window, location allows or no location rule, this period's
+/// budget/session threshold not fired, cooldown elapsed). Anything else shields.
+enum ShieldReconciler {
+    static func reconcile(_ store: ManagedSettingsStore = ManagedSettingsStore(), now: Date = Date()) {
+        let rulesStore = AppBlockingRulesStore.shared
+        let tampered = ClockIntegrityGuard.wasTamperedRecently()
+        let c = Calendar.current.dateComponents([.hour, .minute], from: now)
+        let minuteOfDay = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        var apps = store.shield.applications ?? []
+        let before = apps
+        for (token, rule) in rulesStore.loadAll() {
+            var allowed = !tampered && !rule.isFullyBlocked
+            if allowed, !rule.unlockWindows.isEmpty {
+                allowed = rule.unlockWindows.contains { $0.startMinute <= minuteOfDay && minuteOfDay < $0.endMinute }
+            }
+            if allowed, rule.location != nil {
+                allowed = rule.locationAllows(inside: rulesStore.locationInside(for: token))
+            }
+            if allowed, let fired = rulesStore.thresholdFiredPeriodKey(for: token),
+               fired == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod, at: now) {
+                allowed = false
+            }
+            if !allowed {
+                apps.insert(token)
+            } else if apps.contains(token) {
+                // Lifting a shield that is up: honor the cooldown gap like tryUnshield does.
+                if let cooldown = rule.cooldownMinutes, let last = rulesStore.lastUnshieldTime(for: token),
+                   now.timeIntervalSince(last) < Double(cooldown) * 60 { continue }
+                apps.remove(token)
+                rulesStore.setLastUnshieldTime(now, for: token)
+            }
+        }
+        if apps != before { store.shield.applications = apps.isEmpty ? nil : apps }
+    }
+}

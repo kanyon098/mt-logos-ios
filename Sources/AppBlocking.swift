@@ -285,7 +285,11 @@ final class AppBlocking {
         let selection = loadSelection()
         applyShield(selection)
         LocationRuleMonitor.shared.sync()   // 2026-11-26: re-lift any app whose location rule currently allows it
+        ShieldReconciler.reconcile(store)   // 2026-11-29: time-only rules too (applyShield above re-shields everything)
     }
+
+    /// Recompute every app's shield from the saved rules and the current time (app foreground).
+    func reconcileShields() { ShieldReconciler.reconcile(store) }
 
     /// Whether the clock looked tampered with on the most recent check (main app or the
     /// extension, whichever ran last) — see ClockIntegrityGuard's own header comment for
@@ -483,6 +487,7 @@ final class AppBlocking {
     /// always on the safe (blocked) side if anything here fails to register.
     func applyRule(_ rule: AppBlockRule, for token: ApplicationToken) {
         AppBlockingRulesStore.shared.setRule(rule, for: token)
+        defer { ShieldReconciler.reconcile(store) }   // 2026-11-29: apply the right state NOW, not at the next boundary
         stopMonitoring(for: token)
 
         var apps = store.shield.applications ?? []

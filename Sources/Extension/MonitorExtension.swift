@@ -57,12 +57,14 @@ class MonitorExtension: DeviceActivityMonitor {
         super.intervalDidStart(for: activity)
         guard let (token, kind) = Self.decode(activity) else { return }
         if kind == .window { tryUnshield(token) }
+        ShieldReconciler.reconcile(store)
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
         super.intervalDidEnd(for: activity)
         guard let (token, kind) = Self.decode(activity) else { return }
         if kind == .window { shield(token) }
+        ShieldReconciler.reconcile(store)
     }
 
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {

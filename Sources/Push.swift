@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // notifications also zeroes it, same as Kanyon described.
     func applicationDidBecomeActive(_ application: UIApplication) {
         application.applicationIconBadgeNumber = 0
+        AppBlocking.shared.reconcileShields()   // 2026-11-29: shield state always matches the rules on foreground
     }
 
     // requestApnsToken() in mtλapp.html is waiting on exactly one of these two
