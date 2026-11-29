@@ -115,7 +115,7 @@ final class AppBlocking {
         let actual = forDeletion
             ? (store.application.denyAppRemoval ?? false)
             : (store.application.blockedApplications?.contains(where: { $0.bundleIdentifier == appStoreBundleID }) ?? false)
-        return "flag=\(flag ? 1 : 0) actual=\(actual ? 1 : 0) auth=\(auth)"
+        return "flag=\(flag ? 1 : 0) wanted=\(DesiredProtection.deletionBlocked ? 1 : 0) actual=\(actual ? 1 : 0) auth=\(auth)"
     }
 
     /// True only when the person has explicitly turned Screen Time access off (not merely "not settled yet").
@@ -150,16 +150,19 @@ final class AppBlocking {
     func setDeletionBlocked(_ on: Bool, completion: @escaping (Bool) -> Void) {
         guard on else {
             UserDefaults.standard.set(false, forKey: deletionBlockedKey)
+            DesiredProtection.setDeletionBlocked(false)   // the only place the desired state is cleared
             store.application.denyAppRemoval = false
             completion(true)
             return
         }
+        // 2026-11-29: record the wish first, so it is re-applied later even if authorization is not settled right now.
+        UserDefaults.standard.set(true, forKey: deletionBlockedKey)
+        DesiredProtection.setDeletionBlocked(true)
         Task { @MainActor in
             guard await ensureAuthorized() else {
                 completion(false)
                 return
             }
-            UserDefaults.standard.set(true, forKey: deletionBlockedKey)
             store.application.denyAppRemoval = true
             completion(true)
         }
@@ -189,15 +192,19 @@ final class AppBlocking {
     func isDeletionBlocked() -> Bool {
         // 2026-11-28: device store first (see isAppStoreBlocked): a real denyAppRemoval reads ON even if the
         // authorization status looks odd. Only when the store holds nothing does "denied" mean off.
+        DesiredProtection.migrate(legacyFlag: UserDefaults.standard.bool(forKey: deletionBlockedKey))
+        // 2026-11-29: a wanted-but-missing block is RE-APPLIED here (it never clears the wish).
+        DesiredProtection.reapply(store)
         let actual = store.application.denyAppRemoval ?? false
         if actual { return true }
         if isScreenTimeDenied() { return false }
-        return UserDefaults.standard.bool(forKey: deletionBlockedKey)
+        return DesiredProtection.deletionBlocked || UserDefaults.standard.bool(forKey: deletionBlockedKey)
     }
 
     /// Re-applies on every launch, same reasoning as reapplyAppStoreBlock() above.
     func reapplyDeletionBlock() {
-        if isDeletionBlocked() && store.application.denyAppRemoval != true { store.application.denyAppRemoval = true }
+        DesiredProtection.migrate(legacyFlag: UserDefaults.standard.bool(forKey: deletionBlockedKey))
+        DesiredProtection.reapply(store)
     }
 
     /// Requests the Family Controls authorization prompt (the one system "Screen Time"
@@ -239,7 +246,7 @@ final class AppBlocking {
     private let authPromptCooldown: TimeInterval = 5
     func ensureAuthorized() async -> Bool {
         let center = AuthorizationCenter.shared
-        if center.authorizationStatus == .approved { return true }
+        if center.authorizationStatus == .approved { DesiredProtection.reapply(store); return true }
         if let inFlight = authInFlight { return await inFlight.value }
         if let last = lastAuthPromptAt, Date().timeIntervalSince(last) < authPromptCooldown {
             return false
@@ -289,7 +296,7 @@ final class AppBlocking {
     }
 
     /// Recompute every app's shield from the saved rules and the current time (app foreground).
-    func reconcileShields() { ShieldReconciler.reconcile(store) }
+    func reconcileShields() { ShieldReconciler.reconcile(store); reapplyDeletionBlock() }
 
     /// Whether the clock looked tampered with on the most recent check (main app or the
     /// extension, whichever ran last) — see ClockIntegrityGuard's own header comment for

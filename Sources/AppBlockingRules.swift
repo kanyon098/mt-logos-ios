@@ -453,3 +453,22 @@ enum ShieldReconciler {
         if apps != before { store.shield.applications = apps.isEmpty ? nil : apps }
     }
 }
+
+/// Desired-state protection (2026-11-29). The person's choice to "Block uninstalling apps" is stored in the App Group
+/// (readable by the monitor extension too) and is NEVER cleared by a status read, a launch, a rules reset or an
+/// authorization hiccup. Only an explicit, approved turn-off through setDeletionBlocked(false) clears it. Everything
+/// that can re-apply (launch, foreground, every monitor wake, authorization settling, a status read) calls
+/// reapply(), which only ever writes denyAppRemoval = true.
+enum DesiredProtection {
+    private static let key = "mtlogos.desired.denyRemoval"
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    /// Pulls an older standard-defaults flag (builds before this one) into the shared store, once.
+    static func migrate(legacyFlag: Bool) {
+        if legacyFlag, group?.object(forKey: key) == nil { group?.set(true, forKey: key) }
+    }
+    static var deletionBlocked: Bool { group?.bool(forKey: key) ?? false }
+    static func setDeletionBlocked(_ on: Bool) { group?.set(on, forKey: key) }
+    static func reapply(_ store: ManagedSettingsStore = ManagedSettingsStore()) {
+        if deletionBlocked, store.application.denyAppRemoval != true { store.application.denyAppRemoval = true }
+    }
+}

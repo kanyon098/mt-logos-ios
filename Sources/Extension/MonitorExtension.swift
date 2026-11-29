@@ -58,6 +58,7 @@ class MonitorExtension: DeviceActivityMonitor {
         guard let (token, kind) = Self.decode(activity) else { return }
         if kind == .window { tryUnshield(token) }
         ShieldReconciler.reconcile(store)
+        DesiredProtection.reapply(store)
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
@@ -65,10 +66,12 @@ class MonitorExtension: DeviceActivityMonitor {
         guard let (token, kind) = Self.decode(activity) else { return }
         if kind == .window { shield(token) }
         ShieldReconciler.reconcile(store)
+        DesiredProtection.reapply(store)
     }
 
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
         super.eventDidReachThreshold(event, activity: activity)
+        DesiredProtection.reapply(store)
         guard let (token, _) = Self.decode(activity) else { return }
         // Budget exhausted (tier 2) or session limit hit (tier 4) — either way, the
         // right response is the same: shield now. Budget naturally re-opens at the next
