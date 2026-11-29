@@ -320,10 +320,12 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             let rawBody = (message.body as? String) ?? "status"
             var command = rawBody
             var requestCanEdit = false
+            var requestLayerLocking = false   // 2026-11-28: the page says whether layer locking is on (an accepted partner exists)
             if rawBody.hasPrefix("{"), let data = rawBody.data(using: .utf8),
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 command = (obj["cmd"] as? String) ?? "status"
                 requestCanEdit = (obj["canEdit"] as? Bool) ?? false
+                requestLayerLocking = (obj["layerLocking"] as? Bool) ?? false
             }
             switch command {
             case "pickApps":
@@ -331,7 +333,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingResult && window.__appBlockingResult(false, 0, \(jsStringLiteral("Could not show the picker.")))")
                     return
                 }
-                AppBlocking.shared.presentPicker(from: vc, canEdit: requestCanEdit) { ok, count, errorMessage in
+                AppBlocking.shared.presentPicker(from: vc, canEdit: requestCanEdit, layerLocking: requestLayerLocking) { ok, count, errorMessage in
                     let errArg = errorMessage == nil ? "null" : jsStringLiteral(errorMessage!)
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingResult && window.__appBlockingResult(\(ok ? "true" : "false"), \(count), \(errArg))")
                 }
@@ -340,7 +342,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingResult && window.__appBlockingResult(false, 0, \(jsStringLiteral("Could not show the rule editor.")))")
                     return
                 }
-                AppBlocking.shared.presentRuleEditor(from: vc, canEdit: requestCanEdit) { ok in
+                AppBlocking.shared.presentRuleEditor(from: vc, canEdit: requestCanEdit, layerLocking: requestLayerLocking) { ok in
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingResult && window.__appBlockingResult(\(ok ? "true" : "false"), 0, null)")
                 }
             case "clear":
@@ -365,7 +367,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 // same reason as every other status/action split today — toggleAppStore
                 // can await the real system Screen Time dialog, and this status read
                 // fires on every render.
-                AppDelegate.shared?.webView?.evaluateJavaScript("window.__appStoreStatusResult && window.__appStoreStatusResult(\(AppBlocking.shared.isAppStoreBlocked() ? "true" : "false"))")
+                AppDelegate.shared?.webView?.evaluateJavaScript("window.__appStoreStatusResult && window.__appStoreStatusResult(\(AppBlocking.shared.isAppStoreBlocked() ? "true" : "false"), \(jsStringLiteral(AppBlocking.shared.statusDetail(forDeletion: false))))")
             // Deletion blocking (2026-10-30) — see AppBlocking.swift's
             // setDeletionBlocked()/isDeletionBlocked(). Own callback, same reasoning as
             // tamperStatus/clearTamper just below: setDeletionBlocked can also await the
@@ -379,7 +381,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 }
             case "deletionBlockStatus":
                 // 2026-11-17: own callback, same split as appStoreStatus above.
-                AppDelegate.shared?.webView?.evaluateJavaScript("window.__deletionBlockStatusResult && window.__deletionBlockStatusResult(\(AppBlocking.shared.isDeletionBlocked() ? "true" : "false"))")
+                AppDelegate.shared?.webView?.evaluateJavaScript("window.__deletionBlockStatusResult && window.__deletionBlockStatusResult(\(AppBlocking.shared.isDeletionBlocked() ? "true" : "false"), \(jsStringLiteral(AppBlocking.shared.statusDetail(forDeletion: true))))")
             // Clock-tamper flag (2026-10-11) — see ClockIntegrityGuard. "clearTamper" is
             // how the person acknowledges they saw the note, same one-way ack pattern as
             // any other dismissible warning; it does NOT undo whatever triggered it.

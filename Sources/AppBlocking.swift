@@ -93,9 +93,29 @@ final class AppBlocking {
     /// Now a read NEVER changes anything. It reports what is really true: the block is on if the device store still has
     /// it, or the saved intent says on; only an explicitly DENIED Family Controls authorization counts as revoked.
     func isAppStoreBlocked() -> Bool {
-        if isScreenTimeDenied() { return false }
+        // 2026-11-28: the device store is the truth. If it still holds the block, report ON whatever the authorization
+        // status says (an unsettled or odd status used to turn a working block into a displayed "off").
         let actual = store.application.blockedApplications?.contains(where: { $0.bundleIdentifier == appStoreBundleID }) ?? false
-        return actual || UserDefaults.standard.bool(forKey: appStoreBlockedKey)
+        if actual { return true }
+        if isScreenTimeDenied() { return false }
+        return UserDefaults.standard.bool(forKey: appStoreBlockedKey)
+    }
+
+    /// 2026-11-28: a short plain description of what the two reads above saw, sent to the web page so a wrong switch can be
+    /// diagnosed from its small status line. Only ever read, never writes.
+    func statusDetail(forDeletion: Bool) -> String {
+        let auth: String
+        switch AuthorizationCenter.shared.authorizationStatus {
+        case .approved: auth = "approved"
+        case .denied: auth = "denied"
+        case .notDetermined: auth = "notDetermined"
+        @unknown default: auth = "other"
+        }
+        let flag = UserDefaults.standard.bool(forKey: forDeletion ? deletionBlockedKey : appStoreBlockedKey)
+        let actual = forDeletion
+            ? (store.application.denyAppRemoval ?? false)
+            : (store.application.blockedApplications?.contains(where: { $0.bundleIdentifier == appStoreBundleID }) ?? false)
+        return "flag=\(flag ? 1 : 0) actual=\(actual ? 1 : 0) auth=\(auth)"
     }
 
     /// True only when the person has explicitly turned Screen Time access off (not merely "not settled yet").
@@ -167,9 +187,12 @@ final class AppBlocking {
     /// anything: it reports the real device state (denyAppRemoval) or the saved intent, and only an explicitly DENIED
     /// Screen Time authorization counts as revoked.
     func isDeletionBlocked() -> Bool {
-        if isScreenTimeDenied() { return false }
+        // 2026-11-28: device store first (see isAppStoreBlocked): a real denyAppRemoval reads ON even if the
+        // authorization status looks odd. Only when the store holds nothing does "denied" mean off.
         let actual = store.application.denyAppRemoval ?? false
-        return actual || UserDefaults.standard.bool(forKey: deletionBlockedKey)
+        if actual { return true }
+        if isScreenTimeDenied() { return false }
+        return UserDefaults.standard.bool(forKey: deletionBlockedKey)
     }
 
     /// Re-applies on every launch, same reasoning as reapplyAppStoreBlock() above.
@@ -320,7 +343,7 @@ final class AppBlocking {
     /// selection but missing from what the picker returned is silently added back in
     /// before saving, so the picker can never be used to quietly un-block something
     /// without the partner gate mtλapp.html already checked before calling this.
-    func presentPicker(from vc: UIViewController, canEdit: Bool, completion: @escaping (Bool, Int, String?) -> Void) {
+    func presentPicker(from vc: UIViewController, canEdit: Bool, layerLocking: Bool = false, completion: @escaping (Bool, Int, String?) -> Void) {
         Task { @MainActor in
             guard await ensureAuthorized() else {
                 completion(false, 0, "Screen Time permission was not granted.")
@@ -361,7 +384,7 @@ final class AppBlocking {
                             let n = removedApps.count + removedCats.count
                             self.logChange("apps_removed", n == 1 ? "1 app/category" : "\(n) apps/categories")
                         }
-                        self.presentRuleEditor(from: vc, canEdit: canEdit) { _ in
+                        self.presentRuleEditor(from: vc, canEdit: canEdit, layerLocking: layerLocking) { _ in
                             completion(true, finalSelection.applicationTokens.count + finalSelection.categoryTokens.count, nil)
                         }
                     }
@@ -384,12 +407,13 @@ final class AppBlocking {
     /// that capability doesn't exist outside Apple's own frameworks. canEdit is passed
     /// straight through to AppRuleEditView, which does the actual tighten/loosen
     /// enforcement per edit (see its own commit()).
-    func presentRuleEditor(from vc: UIViewController, canEdit: Bool, completion: @escaping (Bool) -> Void) {
+    func presentRuleEditor(from vc: UIViewController, canEdit: Bool, layerLocking: Bool = false, completion: @escaping (Bool) -> Void) {
         let selection = loadSelection()
         guard !selection.applicationTokens.isEmpty else { completion(true); return }
         let editor = AppRuleListView(
             tokens: Array(selection.applicationTokens),
             canEdit: canEdit,
+            layerLocking: layerLocking,
             pendingTokens: Set(selection.applicationTokens.filter { isPending($0) }),
             onConfirm: { [weak self] token, rule in
                 // Save / Full block tapped on a newly added app: NOW it gets its rule and shield.

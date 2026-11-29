@@ -4,7 +4,7 @@ import ManagedSettings
 import MapKit
 import SwiftUI
 
-/* Per-app conditional blocking rules — the UI half of AppBlockingRules.swift. Native,
+/* Per-app conditional blocking rules â€” the UI half of AppBlockingRules.swift. Native,
    not web, because Label(token) (Apple's own SwiftUI view for rendering a real app
    icon/name from an otherwise-opaque ApplicationToken) only exists in this framework;
    the web app never receives anything readable enough to build this screen itself. */
@@ -13,10 +13,12 @@ struct AppRuleListView: View {
     let tokens: [ApplicationToken]
     /// 2026-10-30, Kanyon: "you should be able to make any blocking more tight while
     /// the block is active, but not less tight unless the partner unlocks it." When
-    /// false, AppRuleEditView still lets every tightening edit through — it only
+    /// false, AppRuleEditView still lets every tightening edit through â€” it only
     /// reverts (and warns about) an edit that would loosen the rule below what it
     /// already was. See appBlockRuleIsTighterOrEqual() in AppBlockingRules.swift.
     let canEdit: Bool
+    /// 2026-11-28: true when layer locking is on (an accepted partner exists). Tightening changes then ask "Lock this in?" first.
+    let layerLocking: Bool
     /// 2026-11-24: apps that were just added and are NOT blocked yet. They show "Not blocked yet" and
     /// only get a rule (and a shield) when Save or Full block is confirmed in their editor.
     let pendingTokens: Set<ApplicationToken>
@@ -32,6 +34,7 @@ struct AppRuleListView: View {
                 NavigationLink(destination: AppRuleEditView(
                     rule: rules[token] ?? AppBlockRule(),
                     canEdit: canEdit,
+                    layerLocking: layerLocking,
                     isPending: stillPending.contains(token),
                     onConfirm: { confirmed in
                         rules[token] = confirmed
@@ -75,12 +78,13 @@ struct AppRuleListView: View {
 }
 
 /// The four tiers, always in this order, each only enabled once the one above it is on
-/// — Kanyon's exact spec: "default is fully block and then from there you can say
+/// â€” Kanyon's exact spec: "default is fully block and then from there you can say
 /// unlock at these times. Then... total time allotted per day or per week. And
 /// then... how much time between opens. And then... how long a session can be."
 struct AppRuleEditView: View {
     @State var rule: AppBlockRule
     let canEdit: Bool
+    let layerLocking: Bool
     /// True for an app that was just added and is not blocked yet. In that mode nothing is applied
     /// while he edits (commit() does not call onChange); Save / Full block calls onConfirm once.
     let onConfirm: (AppBlockRule) -> Void
@@ -89,7 +93,7 @@ struct AppRuleEditView: View {
     @State private var fullBlock: Bool = false
 
     /// The last rule that was actually either tighter-or-equal, or explicitly allowed
-    /// because canEdit was true at the time — what an invalid (loosening, !canEdit)
+    /// because canEdit was true at the time â€” what an invalid (loosening, !canEdit)
     /// edit reverts back to. See commit() below.
     @State private var lastGoodRule: AppBlockRule
     @State private var warning: String? = nil
@@ -101,10 +105,15 @@ struct AppRuleEditView: View {
     // 2026-11-26: per-app location rule (see LocationRule in AppBlockingRules.swift).
     @State private var hasLocation: Bool
     @State private var distanceText: String? = nil
+    // 2026-11-28: "Lock this in?" confirmations while layer locking is on (tightening can not be undone without the partner).
+    @State private var showSaveConfirm = false
+    @State private var showTighten = false
+    @State private var tightenPending: AppBlockRule? = nil
 
-    init(rule: AppBlockRule, canEdit: Bool, isPending: Bool = false, onConfirm: @escaping (AppBlockRule) -> Void = { _ in }, onChange: @escaping (AppBlockRule) -> Void) {
+    init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, onConfirm: @escaping (AppBlockRule) -> Void = { _ in }, onChange: @escaping (AppBlockRule) -> Void) {
         _rule = State(initialValue: rule)
         self.canEdit = canEdit
+        self.layerLocking = layerLocking
         _isPending = State(initialValue: isPending)
         self.onConfirm = onConfirm
         self.onChange = onChange
@@ -131,10 +140,7 @@ struct AppRuleEditView: View {
                             }
                         }
                     Button("Save") {
-                        rule.normalize()
-                        onConfirm(rule)
-                        lastGoodRule = rule
-                        isPending = false
+                        if layerLocking { showSaveConfirm = true } else { savePending() }
                     }
                     .disabled(!(fullBlock || hasWindows || rule.location != nil))
                 }
@@ -146,17 +152,17 @@ struct AppRuleEditView: View {
                         if on { fullBlock = false }
                         /* 2026-10-12, real bug found in a fresh audit pass: turning a
                            tier off only ever reset the NEXT @State flag, never
-                           anything deeper — rule.normalize() (called via commit()
+                           anything deeper â€” rule.normalize() (called via commit()
                            below) correctly cascade-clears the underlying AppBlockRule
                            struct all the way down, but these UI booleans gating which
                            sections render didn't follow. Concretely: configure all 4
-                           tiers, turn "Unlock at specific times" off then back on —
+                           tiers, turn "Unlock at specific times" off then back on â€”
                            hasSessionLimit could still read true from before even
                            though rule.sessionLimitMinutes is now really nil, so the
                            toggle renders already "on" with a stale minutes value and
                            SwiftUI's onChange never fires to fix it (the boolean never
                            actually changed). The person believes a safeguard is
-                           configured when it silently isn't — the exact failure mode
+                           configured when it silently isn't â€” the exact failure mode
                            this whole feature exists to prevent. Now resets every
                            deeper flag, not just the adjacent one. */
                         if !on { rule.unlockWindows = []; hasBudget = false; hasCooldown = false; hasSessionLimit = false }
@@ -270,7 +276,7 @@ struct AppRuleEditView: View {
                             ), in: 1...240, step: 1)
                         }
 
-                        Section(footer: Text("Locks the app automatically after this many minutes in one sitting — breaks up long scrolling sessions.")) {
+                        Section(footer: Text("Locks the app automatically after this many minutes in one sitting â€” breaks up long scrolling sessions.")) {
                             Toggle("Limit session length", isOn: $hasSessionLimit.animation())
                                 .onChange(of: hasSessionLimit) { on in
                                     if on, rule.sessionLimitMinutes == nil { rule.sessionLimitMinutes = 10 }
@@ -293,6 +299,34 @@ struct AppRuleEditView: View {
         }
         .navigationTitle("App rules")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("Block this app?", isPresented: $showSaveConfirm) {
+            Button("Cancel", role: .cancel) { }
+            Button("Confirm") { savePending() }
+        } message: {
+            Text("Layer locking is on. Once you save this, you will not be able to loosen it without your partner's approval, or during your Scheduled unlock.")
+        }
+        .alert("Lock this in?", isPresented: $showTighten) {
+            Button("Cancel", role: .cancel) { tightenPending = nil }
+            Button("Confirm") {
+                if let r = tightenPending {
+                    rule = r
+                    lastGoodRule = r
+                    syncTogglesToRule()
+                    warning = nil
+                    onChange(r)
+                }
+                tightenPending = nil
+            }
+        } message: {
+            Text("Layer locking is on. Once you make this rule stricter, you will not be able to loosen it again without your partner's approval, or during your Scheduled unlock.")
+        }
+    }
+
+    private func savePending() {
+        rule.normalize()
+        onConfirm(rule)
+        lastGoodRule = rule
+        isPending = false
     }
 
     private var locationFooter: String {
@@ -340,7 +374,7 @@ struct AppRuleEditView: View {
     /// 2026-10-30, Kanyon: "you should be able to make any blocking more tight while
     /// the block is active, but not less tight unless the partner unlocks it." Every
     /// control above already mutates `rule` (and the matching has* flag) before
-    /// calling this — if the result loosens anything relative to lastGoodRule and
+    /// calling this â€” if the result loosens anything relative to lastGoodRule and
     /// canEdit is false, it's reverted right back (UI snaps to where it was, with a
     /// reason) instead of silently taking effect.
     private func commit() {
@@ -348,9 +382,18 @@ struct AppRuleEditView: View {
         // Newly added app: a brand-new app has nothing to loosen, and nothing is applied until Save.
         if isPending { warning = nil; return }
         if !canEdit && !appBlockRuleIsTighterOrEqual(from: lastGoodRule, to: rule) {
-            warning = "That loosens this app’s rule — ask your accountability partner for the usual 10 minutes first."
+            warning = "That loosens this appâ€™s rule â€” ask your accountability partner for the usual 10 minutes first."
             rule = lastGoodRule
             syncTogglesToRule()
+            return
+        }
+        // 2026-11-28: a change that makes the rule stricter, while layer locking is on, asks first (the loosening case is
+        // handled above, or allowed because the person is currently unlocked). Cancel leaves the old rule in place.
+        if layerLocking && rule != lastGoodRule && appBlockRuleIsTighterOrEqual(from: lastGoodRule, to: rule) {
+            tightenPending = rule
+            rule = lastGoodRule
+            syncTogglesToRule()
+            showTighten = true
             return
         }
         warning = nil
@@ -359,7 +402,7 @@ struct AppRuleEditView: View {
     }
 
     /// Keeps the four progressive-disclosure toggles in sync after commit() reverts
-    /// `rule` — otherwise a toggle could keep reading "on" with a value the struct no
+    /// `rule` â€” otherwise a toggle could keep reading "on" with a value the struct no
     /// longer actually has, the exact stale-flag bug already fixed once in this file
     /// (see the "Unlock at specific times" toggle's own 2026-10-12 comment below).
     private func syncTogglesToRule() {
@@ -438,13 +481,13 @@ private struct TimeWindowRow: View {
                 /// 2026-10-12, real self-lock bug found in a security audit:
                 /// AppBlockingRules.swift's own comment states the invariant
                 /// "endMinute must be > startMinute; overnight windows aren't
-                /// supported in v1," but nothing here ever enforced it — nothing
+                /// supported in v1," but nothing here ever enforced it â€” nothing
                 /// stopped someone from setting "To" earlier than "From" (a very
                 /// plausible real action for anyone trying an overnight window like
                 /// "unlock 10pm-6am," since nothing in the UI hints that isn't
                 /// supported). That malformed window reaches
                 /// AppBlocking.applyRule()'s `try? center.startMonitoring(...)`,
-                /// which silently fails or registers a degenerate interval — either
+                /// which silently fails or registers a degenerate interval â€” either
                 /// way the app stays shielded by default (the documented fallback)
                 /// with no schedule that ever actually lifts it, while the rule list
                 /// still shows "Scheduled" as if it worked. Fixed by clamping
@@ -471,7 +514,7 @@ private struct TimeWindowRow: View {
                     }
                 ), displayedComponents: .hourAndMinute).labelsHidden()
             }
-            Text("Same day only — this can't cross midnight yet.")
+            Text("Same day only â€” this can't cross midnight yet.")
                 .font(.caption2)
                 .foregroundColor(.secondary)
         }
