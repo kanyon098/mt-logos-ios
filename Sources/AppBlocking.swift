@@ -393,7 +393,7 @@ final class AppBlocking {
                         // Adding apps is tightening — never logged, see logChange's own comment.
                         if allowedRemoval {
                             let n = removedApps.count + removedCats.count
-                            self.logChange("apps_removed", n == 1 ? "1 app/category" : "\(n) apps/categories")
+                            _ = n; self.logChange("rule_change", "app_removed.looser")  // code only, no names or counts
                         }
                         self.presentRuleEditor(from: vc, canEdit: canEdit, layerLocking: layerLocking) { _ in
                             completion(true, finalSelection.applicationTokens.count + finalSelection.categoryTokens.count, nil)
@@ -431,6 +431,7 @@ final class AppBlocking {
                 guard let self else { return }
                 self.applyRule(rule, for: token)
                 self.confirmPending(token)
+                self.logChange("rule_change", "app_added.tighter")   // logged once at commit, not at pick time
                 LocationRuleMonitor.shared.sync()
             },
             onSave: { [weak self] token, rule in
@@ -447,9 +448,8 @@ final class AppBlocking {
                 // no API anywhere resolves it back to "Instagram"), but the actual
                 // numbers changed are available right here and were simply never passed
                 // through before.
-                if !appBlockRuleIsTighterOrEqual(from: old, to: rule) {
-                    self.logChange("rule_loosened", describeRuleLoosening(from: old, to: rule))
-                }
+                // 2026-11-28: log BOTH directions as strict codes, once per kind of setting per Save.
+                for code in ruleChangeCodes(from: old, to: rule) { self.logChange("rule_change", code) }
             },
             onDone: {
                 vc.dismiss(animated: true) { completion(true) }
