@@ -207,6 +207,10 @@ func ruleChangeCodes(from old: AppBlockRule, to new: AppBlockRule) -> [String] {
         var h = old; h.location = new.location
         codes.append("location_rule." + dir(h))
     }
+    if old.siteId != new.siteId || old.alsoWebsite != new.alsoWebsite {
+        var h = old; h.siteId = new.siteId; h.alsoWebsite = new.alsoWebsite
+        codes.append("website_rule." + dir(h))
+    }
     return codes
 }
 /// Keyed by ApplicationToken — Apple's own opaque, Codable, Hashable identifier for a
@@ -483,6 +487,32 @@ enum ShieldReconciler {
             }
         }
         if apps != before { store.shield.applications = apps.isEmpty ? nil : apps }
+        // 2026-11-29: the website follows the app. A site's domains are blocked exactly while that app's shield is up.
+        var domains = Set<String>()
+        for (token, rule) in rulesStore.loadAll() where rule.websiteOn && apps.contains(token) {
+            if let site = KnownSites.site(rule.siteId) { site.hosts.forEach { domains.insert($0) } }
+        }
+        WebDomainBlocker.apply(domains, store)
+    }
+}
+
+/// Applies the website half of app rules through ManagedSettings webContent (string-built domains; WebDomain tokens
+/// cannot be built from strings). SAFE FAILURE: if the block cannot be confirmed after writing it, the app rule still
+/// works and lastApplyOk reads false so the editor can say plainly that the website part is not active.
+enum WebDomainBlocker {
+    private static let okKey = "mtlogos.webBlockApplyOk"
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    /// False only when the last apply wanted domains blocked but readback did not match.
+    static var lastApplyOk: Bool { group?.object(forKey: okKey) as? Bool ?? true }
+    static func apply(_ domains: Set<String>, _ store: ManagedSettingsStore) {
+        func current() -> Set<String> {
+            if case .specific(let s)? = store.webContent.blockedByFilter { return Set(s.compactMap { $0.domain }) }
+            return []
+        }
+        if current() != domains {
+            store.webContent.blockedByFilter = domains.isEmpty ? nil : .specific(Set(domains.map { WebDomain(domain: $0) }))
+        }
+        group?.set(current() == domains, forKey: okKey)
     }
 }
 
