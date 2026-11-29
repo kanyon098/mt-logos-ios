@@ -177,6 +177,31 @@ func describeRuleLoosening(from old: AppBlockRule, to new: AppBlockRule) -> Stri
     return parts.isEmpty ? "loosened a limit" : parts.joined(separator: "; ")
 }
 
+/// Partner activity log codes (2026-11-28). Strict allow-listed codes only, never an app name,
+/// place name, coordinates or free text. One code per kind of setting that changed in one Save:
+/// "time_limit" (daily limit / cooldown / session limit), "unlock_window", "location_rule",
+/// each with ".tighter" or ".looser". Direction is judged per field by applying only that
+/// field's change to the old rule and asking the existing tighter-or-equal check.
+func ruleChangeCodes(from old: AppBlockRule, to new: AppBlockRule) -> [String] {
+    var codes: [String] = []
+    func dir(_ hybrid: AppBlockRule) -> String { appBlockRuleIsTighterOrEqual(from: old, to: hybrid) ? "tighter" : "looser" }
+    if old.unlockWindows != new.unlockWindows {
+        var h = old; h.unlockWindows = new.unlockWindows
+        codes.append("unlock_window." + dir(h))
+    }
+    if old.budgetMinutes != new.budgetMinutes || old.budgetPeriod != new.budgetPeriod
+        || old.cooldownMinutes != new.cooldownMinutes || old.sessionLimitMinutes != new.sessionLimitMinutes {
+        var h = old
+        h.budgetMinutes = new.budgetMinutes; h.budgetPeriod = new.budgetPeriod
+        h.cooldownMinutes = new.cooldownMinutes; h.sessionLimitMinutes = new.sessionLimitMinutes
+        codes.append("time_limit." + dir(h))
+    }
+    if old.location != new.location {
+        var h = old; h.location = new.location
+        codes.append("location_rule." + dir(h))
+    }
+    return codes
+}
 /// Keyed by ApplicationToken — Apple's own opaque, Codable, Hashable identifier for a
 /// selected app. Never resolvable back to a bundle id or readable name from app code
 /// (by Apple's design, see AppBlocking.swift's header comment); the native rule-editor
