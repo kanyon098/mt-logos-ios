@@ -488,7 +488,7 @@ enum ShieldReconciler {
         }
         if apps != before { store.shield.applications = apps.isEmpty ? nil : apps }
         // 2026-11-29: the website follows the app. A site's domains are blocked exactly while that app's shield is up.
-        var domains = Set<String>()
+        var domains = CustomSites.hosts   // the person's own list is always blocked
         for (token, rule) in rulesStore.loadAll() where rule.websiteOn && apps.contains(token) {
             if let site = KnownSites.site(rule.siteId) { site.hosts.forEach { domains.insert($0) } }
         }
@@ -533,4 +533,17 @@ enum DesiredProtection {
     static func reapply(_ store: ManagedSettingsStore = ManagedSettingsStore()) {
         if deletionBlocked, store.application.denyAppRemoval != true { store.application.denyAppRemoval = true }
     }
+}
+
+/// The person's own "Blocked websites" list (2026-11-30), kept in the App Group so the monitor extension can apply it
+/// too. It is blocked on the device with the Screen Time website block, so it works with Content blocking OFF.
+enum CustomSites {
+    private static let key = "mtlogos.customSites"
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    static var domains: [String] { group?.stringArray(forKey: key) ?? [] }
+    static func set(_ list: [String]) {
+        let ok = list.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty && $0.contains(".") && !$0.contains("/") }
+        group?.set(Array(Set(ok)).sorted(), forKey: key)
+    }
+    static var hosts: Set<String> { Set(domains.flatMap { [$0, "www." + $0] }) }
 }

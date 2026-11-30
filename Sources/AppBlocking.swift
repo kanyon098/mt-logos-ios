@@ -115,7 +115,7 @@ final class AppBlocking {
         let actual = forDeletion
             ? (store.application.denyAppRemoval ?? false)
             : (store.application.blockedApplications?.contains(where: { $0.bundleIdentifier == appStoreBundleID }) ?? false)
-        return "flag=\(flag ? 1 : 0) wanted=\(DesiredProtection.deletionBlocked ? 1 : 0) actual=\(actual ? 1 : 0) auth=\(auth)"
+        return "web=1 flag=\(flag ? 1 : 0) wanted=\(DesiredProtection.deletionBlocked ? 1 : 0) actual=\(actual ? 1 : 0) auth=\(auth)"
     }
 
     /// True only when the person has explicitly turned Screen Time access off (not merely "not settled yet").
@@ -296,7 +296,27 @@ final class AppBlocking {
     }
 
     /// Recompute every app's shield from the saved rules and the current time (app foreground).
-    func reconcileShields() { ShieldReconciler.reconcile(store); reapplyDeletionBlock() }
+    func reconcileShields() { syncCustomSites(); ShieldReconciler.reconcile(store); reapplyDeletionBlock() }
+
+    /// Pulls the person's own blocked-websites list from the server (same cookie trick as BlockLocation) into the App
+    /// Group and re-applies. Offline or logged out = the last saved list stays in force.
+    func syncCustomSites() {
+        Task {
+            guard let url = URL(string: "https://mtlogos.com/api/blocking/custom-sites") else { return }
+            let cookies: [HTTPCookie] = await withCheckedContinuation { c in
+                DispatchQueue.main.async { WKWebsiteDataStore.default().httpCookieStore.getAllCookies { c.resume(returning: $0) } }
+            }
+            guard let sid = cookies.first(where: { $0.name == "sid" && $0.domain.contains("mtlogos.com") }) else { return }
+            var req = URLRequest(url: url)
+            req.setValue("sid=\(sid.value)", forHTTPHeaderField: "Cookie")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let sites = obj["sites"] as? [String] else { return }
+            CustomSites.set(sites)
+            ShieldReconciler.reconcile(store)
+        }
+    }
 
     /// Whether the clock looked tampered with on the most recent check (main app or the
     /// extension, whichever ran last) — see ClockIntegrityGuard's own header comment for
@@ -541,7 +561,7 @@ final class AppBlocking {
     func clear(completion: @escaping (Bool) -> Void) {
         store.shield.applications = nil
         store.shield.applicationCategories = nil
-        WebDomainBlocker.apply([], store)   // the website half goes with the app blocks
+        WebDomainBlocker.apply(CustomSites.hosts, store)   // only the app-rule websites go; the person's own list stays
         UserDefaults.standard.removeObject(forKey: defaultsKey)
         UserDefaults.standard.removeObject(forKey: pendingKey)
         completion(true)

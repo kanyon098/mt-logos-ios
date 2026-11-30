@@ -328,6 +328,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 requestLayerLocking = (obj["layerLocking"] as? Bool) ?? false
             }
             switch command {
+            case "syncCustomSites":
+                AppBlocking.shared.syncCustomSites()
             case "pickApps":
                 guard let vc = topViewController() else {
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingResult && window.__appBlockingResult(false, 0, \(jsStringLiteral("Could not show the picker.")))")
