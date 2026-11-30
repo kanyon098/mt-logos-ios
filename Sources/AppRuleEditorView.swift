@@ -217,6 +217,26 @@ struct AppRuleEditView: View {
                 }
             }
 
+            // 2026-11-29: the website follows the app. Same schedule, limits and location rule; turning it off is a loosening.
+            Section(footer: Text(websiteFooter)) {
+                NavigationLink(destination: KnownSitePicker(selected: Binding(
+                    get: { rule.siteId },
+                    set: { id in rule.siteId = id; rule.alsoWebsite = (id != nil) ? true : nil; commit() }
+                ))) {
+                    HStack {
+                        Text("Which site is this?")
+                        Spacer()
+                        Text(KnownSites.site(rule.siteId)?.name ?? "Other / none").foregroundColor(.secondary)
+                    }
+                }
+                if rule.siteId != nil {
+                    Toggle("Also apply to the website", isOn: Binding(
+                        get: { rule.alsoWebsite == true },
+                        set: { on in rule.alsoWebsite = on; commit() }
+                    ))
+                }
+            }
+
             if hasWindows {
                 Section("Unlock windows") {
                     ForEach(rule.unlockWindows.indices, id: \.self) { i in
@@ -327,6 +347,13 @@ struct AppRuleEditView: View {
         onConfirm(rule)
         lastGoodRule = rule
         isPending = false
+    }
+
+    private var websiteFooter: String {
+        if rule.websiteOn, !isPending, !WebDomainBlocker.lastApplyOk {
+            return "The website part is not active right now. The app rule still works."
+        }
+        return rule.websiteOn ? "Also blocks this site in Safari and other browsers whenever the app is blocked." : "Pick the site to block it in browsers too."
     }
 
     private var locationFooter: String {
@@ -526,5 +553,39 @@ private struct TimeWindowRow: View {
     private static func minute(from date: Date) -> Int {
         let c = Calendar.current.dateComponents([.hour, .minute], from: date)
         return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    }
+}
+
+/// Searchable "Which site is this?" list (2026-11-29). "Other / none" clears it: apps not in the list simply have no
+/// website part (the app rule still applies).
+private struct KnownSitePicker: View {
+    @Binding var selected: String?
+    @State private var query = ""
+    @Environment(\.presentationMode) private var presentation
+
+    private var filtered: [KnownSite] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return q.isEmpty ? KnownSites.all : KnownSites.all.filter { $0.name.lowercased().contains(q) || $0.domains.contains { $0.contains(q) } }
+    }
+
+    var body: some View {
+        List {
+            Button("Other / none") { selected = nil; presentation.wrappedValue.dismiss() }
+            ForEach(filtered) { site in
+                Button {
+                    selected = site.id
+                    presentation.wrappedValue.dismiss()
+                } label: {
+                    HStack {
+                        Text(site.name).foregroundColor(.primary)
+                        Spacer()
+                        if selected == site.id { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        }
+        .searchable(text: $query)
+        .navigationTitle("Which site is this?")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

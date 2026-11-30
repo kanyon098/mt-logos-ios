@@ -391,6 +391,7 @@ final class AppBlocking {
                     self.saveSelection(finalSelection)
                     self.applyShield(finalSelection)
                     self.pruneRulesToSelection(finalSelection)
+                    ShieldReconciler.reconcile(self.store)
                     let allowedRemoval = canEdit && (!removedApps.isEmpty || !removedCats.isEmpty)
                     vc.dismiss(animated: true) {
                         // Adding apps is tightening — never logged, see logChange's own comment.
@@ -540,6 +541,7 @@ final class AppBlocking {
     func clear(completion: @escaping (Bool) -> Void) {
         store.shield.applications = nil
         store.shield.applicationCategories = nil
+        WebDomainBlocker.apply([], store)   // the website half goes with the app blocks
         UserDefaults.standard.removeObject(forKey: defaultsKey)
         UserDefaults.standard.removeObject(forKey: pendingKey)
         completion(true)
