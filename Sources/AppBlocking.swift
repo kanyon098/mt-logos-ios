@@ -328,6 +328,9 @@ final class AppBlocking {
         store.shield.applicationCategories = selection.categoryTokens.isEmpty
             ? nil
             : .specific(selection.categoryTokens, except: [])
+        // 2026-11-30: the line above shields EVERY selected app. Re-evaluate the rules right away so an app whose schedule,
+        // window or location says open right now is not left blocked (opening/saving app rules used to re-block it).
+        ShieldReconciler.reconcile(store)
     }
 
     /// Fire-and-forget: tells the web app's log (and, through it, the server) that a
