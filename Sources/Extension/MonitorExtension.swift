@@ -59,6 +59,7 @@ class MonitorExtension: DeviceActivityMonitor {
         ClockIntegrityGuard.checkAndRecord()
         ShieldReconciler.reconcile(store)
         DesiredProtection.reapply(store)
+        ScreenTimeWatch.check(store)   // the app reports it to the server on its next foreground
     }
 
     override func intervalDidStart(for activity: DeviceActivityName) {

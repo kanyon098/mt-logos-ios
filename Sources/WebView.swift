@@ -328,6 +328,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 requestLayerLocking = (obj["layerLocking"] as? Bool) ?? false
             }
             switch command {
+            case "restoreScreenTime":
+                AppBlocking.shared.restoreScreenTime()
             case "syncCustomSites":
                 AppBlocking.shared.syncCustomSites()
             case "pickApps":

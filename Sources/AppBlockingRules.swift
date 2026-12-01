@@ -562,3 +562,29 @@ enum CustomSites {
     }
     static var hosts: Set<String> { Set(domains.flatMap { [$0, "www." + $0] }) }
 }
+
+/// Screen Time access watch (2026-12-01). iOS lets the user remove an app's Screen Time access in iPhone Settings, and no app can
+/// stop that. What we can do: notice it (status not approved, or a wanted block that will not stay applied), remember it in the
+/// App Group (the monitor extension can set it too), tell the server so the partner log shows it (once per event), and re-apply
+/// everything as soon as access is back. The status API can read "approved" for a while after a revoke, so the readback checks count too.
+enum ScreenTimeWatch {
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    private static let lostKey = "mtlogos.screenTime.lost", reportedKey = "mtlogos.screenTime.reported"
+    static var lost: Bool { group?.bool(forKey: lostKey) ?? false }
+    static var reported: Bool { group?.bool(forKey: reportedKey) ?? false }
+    static func markReported() { group?.set(true, forKey: reportedKey) }
+    /// Returns true when protection is wanted but Screen Time is not really in effect right now.
+    @discardableResult
+    static func check(_ store: ManagedSettingsStore = ManagedSettingsStore()) -> Bool {
+        let wanted = DesiredProtection.adultContent || DesiredProtection.deletionBlocked || !AppBlockingRulesStore.shared.loadAll().isEmpty
+        var bad = false
+        if wanted {
+            bad = AuthorizationCenter.shared.authorizationStatus != .approved
+            if !bad && DesiredProtection.adultContent && !WebDomainBlocker.lastApplyOk { bad = true }
+            if !bad && DesiredProtection.deletionBlocked && store.application.denyAppRemoval != true { bad = true }
+        }
+        if bad { if !lost { group?.set(true, forKey: lostKey); group?.set(false, forKey: reportedKey) } }
+        else { group?.set(false, forKey: lostKey); group?.set(false, forKey: reportedKey) }
+        return bad
+    }
+}

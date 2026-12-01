@@ -115,7 +115,7 @@ final class AppBlocking {
         let actual = forDeletion
             ? (store.application.denyAppRemoval ?? false)
             : (store.application.blockedApplications?.contains(where: { $0.bundleIdentifier == appStoreBundleID }) ?? false)
-        return "web=1 flag=\(flag ? 1 : 0) wanted=\(DesiredProtection.deletionBlocked ? 1 : 0) actual=\(actual ? 1 : 0) auth=\(auth)"
+        return "web=1 lost=\(ScreenTimeWatch.lost ? 1 : 0) flag=\(flag ? 1 : 0) wanted=\(DesiredProtection.deletionBlocked ? 1 : 0) actual=\(actual ? 1 : 0) auth=\(auth)"
     }
 
     /// True only when the person has explicitly turned Screen Time access off (not merely "not settled yet").
@@ -325,7 +325,42 @@ final class AppBlocking {
         DnsFilter.isEnabled { on in completion(on) }
     }
 
-    func reconcileShields() { syncCustomSites(); ShieldReconciler.reconcile(store); reapplyDeletionBlock() }
+    func reconcileShields() {
+        syncCustomSites(); ShieldReconciler.reconcile(store); reapplyDeletionBlock()
+        ScreenTimeWatch.check(store)
+        reportScreenTimeLostIfStillLost()
+    }
+
+    /// Waits a few seconds (authorization can look unsettled right after launch), re-checks, and if Screen Time is still not in effect,
+    /// tells the server once per event so the partner activity log shows it. Fixed code only, no free text.
+    func reportScreenTimeLostIfStillLost() {
+        guard ScreenTimeWatch.lost, !ScreenTimeWatch.reported else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard ScreenTimeWatch.check(store), !ScreenTimeWatch.reported else { return }
+            guard let url = URL(string: "https://mtlogos.com/api/blocking/screen-time-lost") else { return }
+            let cookies: [HTTPCookie] = await withCheckedContinuation { c in
+                DispatchQueue.main.async { WKWebsiteDataStore.default().httpCookieStore.getAllCookies { c.resume(returning: $0) } }
+            }
+            guard let sid = cookies.first(where: { $0.name == "sid" && $0.domain.contains("mtlogos.com") }) else { return }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("sid=\(sid.value)", forHTTPHeaderField: "Cookie")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = Data("{}".utf8)
+            if let (_, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 { ScreenTimeWatch.markReported() }
+        }
+    }
+
+    /// One-tap fix from the page: ask for Screen Time access again, then re-apply every block.
+    func restoreScreenTime() {
+        Task { @MainActor in
+            _ = await ensureAuthorized()
+            ShieldReconciler.reconcile(store)
+            reapplyDeletionBlock()
+            ScreenTimeWatch.check(store)
+        }
+    }
 
     /// Pulls the person's own blocked-websites list from the server (same cookie trick as BlockLocation) into the App
     /// Group and re-applies. Offline or logged out = the last saved list stays in force.
