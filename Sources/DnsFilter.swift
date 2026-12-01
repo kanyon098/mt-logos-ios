@@ -82,6 +82,11 @@ final class DnsFilter {
         let urlString: String
         if let token, !token.isEmpty { urlString = base + "/" + token } else { urlString = base }
         func finish(_ ok: Bool, _ message: String?) { DispatchQueue.main.async { completion(ok, message) } }
+        /// 2026-12-01: the real system error with its domain, code and the manager's enabled flag, so a failure can be read back exactly.
+        func describe(_ error: Error, _ m: NEDNSSettingsManager) -> String {
+            let n = error as NSError
+            return "\(error.localizedDescription) [\(n.domain) \(n.code), enabled=\(m.isEnabled ? 1 : 0)]"
+        }
         func isUnchanged(_ error: Error) -> Bool { error.localizedDescription.lowercased().contains("unchanged") }
         func freshSettings() -> NEDNSOverHTTPSSettings {
             let settings = NEDNSOverHTTPSSettings(servers: [])
@@ -98,7 +103,7 @@ final class DnsFilter {
             manager.dnsSettings = freshSettings()
             manager.saveToPreferences { error in
                 guard let error = error else { finish(true, nil); return }
-                guard isUnchanged(error) else { finish(false, error.localizedDescription); return }
+                guard isUnchanged(error) else { finish(false, describe(error, manager)); return }
                 manager.loadFromPreferences { _ in
                     if manager.isEnabled { finish(true, nil); return }
                     manager.removeFromPreferences { _ in
@@ -108,7 +113,7 @@ final class DnsFilter {
                                 if let error2 = error2 {
                                     finish(false, isUnchanged(error2)
                                            ? "Turn it on in iPhone Settings > General > VPN & Device Management > DNS."
-                                           : error2.localizedDescription)
+                                           : describe(error2, manager))
                                 } else {
                                     finish(true, nil)
                                 }
