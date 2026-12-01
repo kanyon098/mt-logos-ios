@@ -373,7 +373,12 @@ final class AppBlocking {
     private func applyShield(_ selection: FamilyActivitySelection) {
         let pending = loadPending()
         let shielded = selection.applicationTokens.filter { !pending.contains(tokenB64($0)) }
-        store.shield.applications = shielded.isEmpty ? nil : shielded
+        // 2026-12-01: an app WITH a rule keeps its current shield state here (the reconcile call below decides it from the rule),
+        // so opening the picker or the rules screen never flips an app that is correctly open. Apps with no rule are blocked by default.
+        let ruled = AppBlockingRulesStore.shared.loadAll()
+        let current = store.shield.applications ?? []
+        let keep = shielded.filter { ruled[$0] == nil || current.contains($0) }
+        store.shield.applications = keep.isEmpty ? nil : keep
         store.shield.applicationCategories = selection.categoryTokens.isEmpty
             ? nil
             : .specific(selection.categoryTokens, except: [])
@@ -563,6 +568,11 @@ final class AppBlocking {
                 repeats: true
             )
             try? center.startMonitoring(activityName("window", token: token, index: i), during: schedule, events: [:])
+            // A window that ends at 23:59 includes 23:59, so also wake at 00:00 to close it (the end event alone would fire inside the window).
+            if window.endMinute >= 1439 {
+                let midnight = DeviceActivitySchedule(intervalStart: DateComponents(hour: 0, minute: 0), intervalEnd: DateComponents(hour: 0, minute: 1), repeats: true)
+                try? center.startMonitoring(activityName("window", token: token, index: 1000 + i), during: midnight, events: [:])
+            }
         }
 
         guard let budget = rule.budgetMinutes else { return }

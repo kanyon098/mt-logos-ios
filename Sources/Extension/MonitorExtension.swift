@@ -53,22 +53,23 @@ import ManagedSettings
 class MonitorExtension: DeviceActivityMonitor {
     private let store = ManagedSettingsStore()
 
-    override func intervalDidStart(for activity: DeviceActivityName) {
-        super.intervalDidStart(for: activity)
-        guard let (token, kind) = Self.decode(activity) else { return }
-        if kind == .window { tryUnshield(token) }
+    /// 2026-12-01: every wake runs the SAME single evaluation (ShieldReconciler) so every app follows its rule the same way.
+    /// The clock-tamper check is recorded first, exactly as the old lift path did.
+    private func evaluate() {
+        ClockIntegrityGuard.checkAndRecord()
         ShieldReconciler.reconcile(store)
         DesiredProtection.reapply(store)
+    }
+
+    override func intervalDidStart(for activity: DeviceActivityName) {
+        super.intervalDidStart(for: activity)
+        evaluate()
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
         super.intervalDidEnd(for: activity)
-        guard let (token, kind) = Self.decode(activity) else { return }
-        if kind == .window { shield(token) }
-        ShieldReconciler.reconcile(store)
-        DesiredProtection.reapply(store)
+        evaluate()
     }
-
     override func eventDidReachThreshold(_ event: DeviceActivityEvent.Name, activity: DeviceActivityName) {
         super.eventDidReachThreshold(event, activity: activity)
         DesiredProtection.reapply(store)
