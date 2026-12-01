@@ -588,3 +588,24 @@ enum ScreenTimeWatch {
         return bad
     }
 }
+
+/// Phone check-in (2026-12-01). The phone tells the server "I am alive, protection is on/off" with a secret ping id (no cookie, no IP stored by us,
+/// no device id), so the server can notice a phone that went quiet (app deleted, phone off). Called from the app on foreground and from the
+/// monitor extension on its wakes (best effort: iOS may end the extension before the request finishes). At most once per 6 hours.
+enum PhoneCheckIn {
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    private static let tokenKey = "mtlogos.hb.token", lastKey = "mtlogos.hb.last"
+    static var token: String? { group?.string(forKey: tokenKey) }
+    static func setToken(_ t: String) { group?.set(t, forKey: tokenKey) }
+    static func ping(force: Bool = false) {
+        guard let tok = token, tok.count == 32 else { return }
+        let last = group?.double(forKey: lastKey) ?? 0
+        if !force, Date().timeIntervalSince1970 - last < 6 * 3600 { return }
+        let protect = DesiredProtection.adultContent || DesiredProtection.deletionBlocked || !AppBlockingRulesStore.shared.loadAll().isEmpty
+        guard let url = URL(string: "https://mtlogos.com/api/blocking/ping/\(tok)?p=\(protect ? 1 : 0)") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        req.httpMethod = "GET"
+        group?.set(Date().timeIntervalSince1970, forKey: lastKey)
+        URLSession.shared.dataTask(with: req).resume()
+    }
+}

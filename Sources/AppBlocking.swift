@@ -302,6 +302,7 @@ final class AppBlocking {
     func setAdultContent(_ on: Bool, dnsToken: String?, completion: @escaping (Bool, String?) -> Void) {
         guard on else {
             DesiredProtection.setAdultContent(false)
+            UserDefaults(suiteName: "group.com.mtlogos.app")?.set(false, forKey: "mtlogos.dns.wasEnabled")   // turned off on purpose: not an alert
             ShieldReconciler.reconcile(store)
             DnsFilter.disable { _, _ in completion(true, nil) }
             return
@@ -329,6 +330,53 @@ final class AppBlocking {
         syncCustomSites(); ShieldReconciler.reconcile(store); reapplyDeletionBlock()
         ScreenTimeWatch.check(store)
         reportScreenTimeLostIfStillLost()
+        registerAndPingCheckIn()
+        watchDnsSetting()
+    }
+
+    /// POSTs to a fixed server alert path with the web session cookie (no body). True on HTTP 200.
+    private func postWithCookie(_ path: String) async -> Bool {
+        guard let url = URL(string: "https://mtlogos.com" + path) else { return false }
+        let cookies: [HTTPCookie] = await withCheckedContinuation { c in
+            DispatchQueue.main.async { WKWebsiteDataStore.default().httpCookieStore.getAllCookies { c.resume(returning: $0) } }
+        }
+        guard let sid = cookies.first(where: { $0.name == "sid" && $0.domain.contains("mtlogos.com") }) else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("sid=\(sid.value)", forHTTPHeaderField: "Cookie")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{}".utf8)
+        guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        if path.hasSuffix("heartbeat-register"), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tok = obj["token"] as? String { PhoneCheckIn.setToken(tok) }
+        return true
+    }
+
+    /// Gets this phone's secret ping id once, then checks in (and keeps a daily midnight wake so the extension can check in even if the app is not opened).
+    private func registerAndPingCheckIn() {
+        Task {
+            if PhoneCheckIn.token == nil { _ = await postWithCookie("/api/blocking/heartbeat-register") }
+            PhoneCheckIn.ping()
+        }
+        let name = DeviceActivityName("hb|daily")
+        if !center.activities.contains(name) {
+            try? center.startMonitoring(name, during: DeviceActivitySchedule(intervalStart: DateComponents(hour: 0, minute: 0), intervalEnd: DateComponents(hour: 0, minute: 1), repeats: true))
+        }
+    }
+
+    /// The DNS filter is an extra layer. If it WAS on and is now off (removed in iPhone Settings), tell the server once per event.
+    private func watchDnsSetting() {
+        let g = UserDefaults(suiteName: "group.com.mtlogos.app")
+        DnsFilter.isEnabled { [weak self] on in
+            if on { g?.set(true, forKey: "mtlogos.dns.wasEnabled"); g?.set(false, forKey: "mtlogos.dns.lostReported"); return }
+            guard g?.bool(forKey: "mtlogos.dns.wasEnabled") == true, g?.bool(forKey: "mtlogos.dns.lostReported") != true else { return }
+            Task {
+                try? await Task.sleep(nanoseconds: 8_000_000_000)
+                DnsFilter.isEnabled { on2 in
+                    guard !on2, g?.bool(forKey: "mtlogos.dns.lostReported") != true else { return }
+                    Task { if await self?.postWithCookie("/api/blocking/dns-lost") == true { g?.set(true, forKey: "mtlogos.dns.lostReported") } }
+                }
+            }
+        }
     }
 
     /// Waits a few seconds (authorization can look unsettled right after launch), re-checks, and if Screen Time is still not in effect,

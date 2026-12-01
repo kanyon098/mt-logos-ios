@@ -60,6 +60,7 @@ class MonitorExtension: DeviceActivityMonitor {
         ShieldReconciler.reconcile(store)
         DesiredProtection.reapply(store)
         ScreenTimeWatch.check(store)   // the app reports it to the server on its next foreground
+        PhoneCheckIn.ping()
     }
 
     override func intervalDidStart(for activity: DeviceActivityName) {
