@@ -296,6 +296,35 @@ final class AppBlocking {
     }
 
     /// Recompute every app's shield from the saved rules and the current time (app foreground).
+    /// Block adult content (2026-12-01). ON: record the wish, make sure Screen Time access exists, apply the Screen Time web filter
+    /// (no manual Settings step) and ALSO try the DNS filter as an extra layer. OFF: clear the wish, remove both. The callback
+    /// reports whether the web filter really applied (readback), not whether the DNS prompt was accepted.
+    func setAdultContent(_ on: Bool, dnsToken: String?, completion: @escaping (Bool, String?) -> Void) {
+        guard on else {
+            DesiredProtection.setAdultContent(false)
+            ShieldReconciler.reconcile(store)
+            DnsFilter.disable { _, _ in completion(true, nil) }
+            return
+        }
+        DesiredProtection.setAdultContent(true)
+        Task { @MainActor in
+            guard await ensureAuthorized() else {
+                completion(false, "Screen Time access is needed. Allow it in iPhone Settings > Screen Time > Apps With Screen Time Access.")
+                return
+            }
+            ShieldReconciler.reconcile(store)
+            let applied = WebDomainBlocker.lastApplyOk
+            DnsFilter.enable(token: dnsToken) { _, _ in }   // extra layer, best effort, never decides the answer
+            completion(applied, applied ? nil : "The filter could not be applied. Try again, or restart the app.")
+        }
+    }
+
+    /// True when the Screen Time web filter is on (and applied), or the DNS filter is active.
+    func adultBlockActive(completion: @escaping (Bool) -> Void) {
+        if DesiredProtection.adultContent && WebDomainBlocker.lastApplyOk, case .auto? = store.webContent.blockedByFilter { completion(true); return }
+        DnsFilter.isEnabled { on in completion(on) }
+    }
+
     func reconcileShields() { syncCustomSites(); ShieldReconciler.reconcile(store); reapplyDeletionBlock() }
 
     /// Pulls the person's own blocked-websites list from the server (same cookie trick as BlockLocation) into the App
@@ -561,7 +590,7 @@ final class AppBlocking {
     func clear(completion: @escaping (Bool) -> Void) {
         store.shield.applications = nil
         store.shield.applicationCategories = nil
-        WebDomainBlocker.apply(CustomSites.hosts, store)   // only the app-rule websites go; the person's own list stays
+        WebDomainBlocker.apply(CustomSites.hosts, adult: DesiredProtection.adultContent, store)   // only the app-rule websites go
         UserDefaults.standard.removeObject(forKey: defaultsKey)
         UserDefaults.standard.removeObject(forKey: pendingKey)
         completion(true)

@@ -291,17 +291,17 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             }
             switch command {
             case "enable":
-                DnsFilter.enable(token: dnsToken) { ok, errorMessage in
+                AppBlocking.shared.setAdultContent(true, dnsToken: dnsToken) { ok, errorMessage in
                     let arg = ok ? "true" : "false, " + jsStringLiteral(errorMessage ?? "Could not turn it on.")
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__dnsFilterResult && window.__dnsFilterResult(\(arg))")
                 }
             case "disable":
-                DnsFilter.disable { ok, errorMessage in
+                AppBlocking.shared.setAdultContent(false, dnsToken: nil) { ok, errorMessage in
                     let arg = ok ? "true" : "false, " + jsStringLiteral(errorMessage ?? "Could not turn it off.")
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__dnsFilterResult && window.__dnsFilterResult(\(arg))")
                 }
             default:
-                DnsFilter.isEnabled { on in
+                AppBlocking.shared.adultBlockActive { on in
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__dnsFilterStatusResult && window.__dnsFilterStatusResult(\(on ? "true" : "false"))")
                 }
             }

@@ -494,7 +494,7 @@ enum ShieldReconciler {
         for (token, rule) in rulesStore.loadAll() where rule.websiteOn && apps.contains(token) {
             if let site = KnownSites.site(rule.siteId) { site.hosts.forEach { domains.insert($0) } }
         }
-        WebDomainBlocker.apply(domains, store)
+        WebDomainBlocker.apply(domains, adult: DesiredProtection.adultContent, store)
     }
 }
 
@@ -506,15 +506,24 @@ enum WebDomainBlocker {
     private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
     /// False only when the last apply wanted domains blocked but readback did not match.
     static var lastApplyOk: Bool { group?.object(forKey: okKey) as? Bool ?? true }
-    static func apply(_ domains: Set<String>, _ store: ManagedSettingsStore) {
-        func current() -> Set<String> {
-            if case .specific(let s)? = store.webContent.blockedByFilter { return Set(s.compactMap { $0.domain }) }
-            return []
+    /// 2026-12-01: .auto() is the Screen Time adult-content filter (works in Safari); .specific() only blocks the listed
+    /// domains and is reported not to apply in Safari, so it is used only when the adult filter is off. The readback
+    /// decides lastApplyOk, so a block that did not stick is reported, never assumed.
+    static func apply(_ domains: Set<String>, adult: Bool, _ store: ManagedSettingsStore) {
+        let wd = Set(domains.map { WebDomain(domain: $0) })
+        func matches() -> Bool {
+            switch store.webContent.blockedByFilter {
+            case .auto(let s, _)?: return adult && Set(s.compactMap { $0.domain }) == domains
+            case .specific(let s)?: return !adult && Set(s.compactMap { $0.domain }) == domains
+            case nil: return !adult && domains.isEmpty
+            default: return false
+            }
         }
-        if current() != domains {
-            store.webContent.blockedByFilter = domains.isEmpty ? nil : .specific(Set(domains.map { WebDomain(domain: $0) }))
+        if !matches() {
+            if adult { store.webContent.blockedByFilter = .auto(wd, except: []) }
+            else { store.webContent.blockedByFilter = domains.isEmpty ? nil : .specific(wd) }
         }
-        group?.set(current() == domains, forKey: okKey)
+        group?.set(matches(), forKey: okKey)
     }
 }
 
@@ -531,6 +540,10 @@ enum DesiredProtection {
         if legacyFlag, group?.object(forKey: key) == nil { group?.set(true, forKey: key) }
     }
     static var deletionBlocked: Bool { group?.bool(forKey: key) ?? false }
+    /// 2026-12-01: Block adult content, kept in the App Group like the uninstall block. Applied through the Screen Time
+    /// web filter (WebContentSettings .auto), which iOS Settings cannot switch off without removing Screen Time access.
+    static var adultContent: Bool { group?.bool(forKey: "mtlogos.desired.adultContent") ?? false }
+    static func setAdultContent(_ on: Bool) { group?.set(on, forKey: "mtlogos.desired.adultContent") }
     static func setDeletionBlocked(_ on: Bool) { group?.set(on, forKey: key) }
     static func reapply(_ store: ManagedSettingsStore = ManagedSettingsStore()) {
         if deletionBlocked, store.application.denyAppRemoval != true { store.application.denyAppRemoval = true }
