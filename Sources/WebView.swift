@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import ManagedSettings
 import AVFoundation
 import UserNotifications
 import UIKit   // UIApplication.openSettingsURLString / .shared.open (2026-11-16, "openSystemSettings")
