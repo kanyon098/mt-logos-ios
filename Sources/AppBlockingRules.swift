@@ -29,6 +29,8 @@ import ManagedSettings
 struct TimeWindow: Codable, Hashable {
     var startMinute: Int   // minutes since midnight, 0...1439
     var endMinute: Int     // must be > startMinute; overnight windows aren't supported in v1
+    /// 2026-11-30: a window that ends at 23:59 covers 23:59 itself (the end is otherwise exclusive).
+    func contains(minuteOfDay m: Int) -> Bool { startMinute <= m && (m < endMinute || (endMinute >= 1439 && m == 1439)) }
 }
 
 enum BudgetPeriod: String, Codable {
@@ -467,7 +469,7 @@ enum ShieldReconciler {
         for (token, rule) in rulesStore.loadAll() {
             var allowed = !tampered && !rule.isFullyBlocked
             if allowed, !rule.unlockWindows.isEmpty {
-                allowed = rule.unlockWindows.contains { $0.startMinute <= minuteOfDay && minuteOfDay < $0.endMinute }
+                allowed = rule.unlockWindows.contains { $0.contains(minuteOfDay: minuteOfDay) }
             }
             if allowed, rule.location != nil {
                 allowed = rule.locationAllows(inside: rulesStore.locationInside(for: token))

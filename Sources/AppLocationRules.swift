@@ -1,4 +1,4 @@
-﻿import CoreLocation
+import CoreLocation
 import CryptoKit
 import FamilyControls
 import Foundation
@@ -104,7 +104,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
            fired == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod) { return false }
         let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
         let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-        return rule.unlockWindows.contains { $0.startMinute <= m && m < $0.endMinute }
+        return rule.unlockWindows.contains { $0.contains(minuteOfDay: m) }
     }
 
     // MARK: - CLLocationManagerDelegate
