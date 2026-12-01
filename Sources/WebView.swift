@@ -328,6 +328,15 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 requestLayerLocking = (obj["layerLocking"] as? Bool) ?? false
             }
             switch command {
+            case "settingsTestOn":
+                let rep = SettingsTest.start(ManagedSettingsStore())
+                AppBlocking.shared.scheduleSettingsTestExpiry()
+                AppDelegate.shared?.webView?.evaluateJavaScript("window.__settingsTestResult && window.__settingsTestResult(true, \(jsStringLiteral(rep)), 600)")
+            case "settingsTestOff":
+                SettingsTest.stop(ManagedSettingsStore())
+                AppDelegate.shared?.webView?.evaluateJavaScript("window.__settingsTestResult && window.__settingsTestResult(false, \(jsStringLiteral("Lifted.")), 0)")
+            case "settingsTestStatus":
+                AppDelegate.shared?.webView?.evaluateJavaScript("window.__settingsTestResult && window.__settingsTestResult(\(SettingsTest.active ? "true" : "false"), \(jsStringLiteral(SettingsTest.report)), \(SettingsTest.secondsLeft))")
             case "restoreScreenTime":
                 AppBlocking.shared.restoreScreenTime()
             case "syncCustomSites":

@@ -460,6 +460,7 @@ struct ClockIntegrityGuard {
 /// budget/session threshold not fired, cooldown elapsed). Anything else shields.
 enum ShieldReconciler {
     static func reconcile(_ store: ManagedSettingsStore = ManagedSettingsStore(), now: Date = Date()) {
+        SettingsTest.expireIfDue(store)
         let rulesStore = AppBlockingRulesStore.shared
         let tampered = ClockIntegrityGuard.wasTamperedRecently()
         let c = Calendar.current.dateComponents([.hour, .minute], from: now)
@@ -607,5 +608,61 @@ enum PhoneCheckIn {
         req.httpMethod = "GET"
         group?.set(Date().timeIntervalSince1970, forKey: lastKey)
         URLSession.shared.dataTask(with: req).resume()
+    }
+}
+
+/// Block Settings EXPERIMENT (2026-12-01, test only). Tries to block the iPhone Settings app and reports what iOS did, so we learn
+/// whether it is possible at all. SAFETY: it only ever lists Settings (com.apple.Preferences). It never uses a category or an "all apps"
+/// shield, so Switchback, Phone and emergency calling are never touched. It lifts itself after 10 minutes (checked on every wake and
+/// foreground, plus a one-time wake scheduled for the expiry), and the page switch lifts it at once.
+enum SettingsTest {
+    private static let bundle = "com.apple.Preferences"
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    private static let untilKey = "mtlogos.settingsTest.until", reportKey = "mtlogos.settingsTest.report"
+    static var until: Double { group?.double(forKey: untilKey) ?? 0 }
+    static var active: Bool { until > Date().timeIntervalSince1970 }
+    static var report: String { group?.string(forKey: reportKey) ?? "" }
+    static var secondsLeft: Int { max(0, Int(until - Date().timeIntervalSince1970)) }
+
+    static func start(_ store: ManagedSettingsStore) -> String {
+        var parts: [String] = []
+        let app = Application(bundleIdentifier: bundle)
+        var blocked = store.application.blockedApplications ?? []
+        blocked.insert(app)
+        store.application.blockedApplications = blocked
+        let kept = store.application.blockedApplications?.contains(where: { $0.bundleIdentifier == bundle }) ?? false
+        parts.append("blockedApplications: " + (kept ? "applied and kept" : "NOT kept by iOS"))
+        if let t = app.token {
+            var apps = store.shield.applications ?? []
+            apps.insert(t)
+            store.shield.applications = apps
+            let ok = store.shield.applications?.contains(t) ?? false
+            parts.append("shield token: " + (ok ? "applied" : "NOT kept"))
+        } else {
+            parts.append("shield token: iOS gives none for this bundle id")
+        }
+        parts.append("category shield: not tried on purpose (it could block Switchback or Phone)")
+        let text = parts.joined(separator: "; ")
+        group?.set(Date().timeIntervalSince1970 + 600, forKey: untilKey)
+        group?.set(text, forKey: reportKey)
+        return text
+    }
+
+    static func stop(_ store: ManagedSettingsStore) {
+        let app = Application(bundleIdentifier: bundle)
+        let rest = (store.application.blockedApplications ?? []).filter { $0.bundleIdentifier != bundle }
+        store.application.blockedApplications = rest
+        if let t = app.token {
+            var apps = store.shield.applications ?? []
+            apps.remove(t)
+            store.shield.applications = apps.isEmpty ? nil : apps
+        }
+        group?.set(0, forKey: untilKey)
+    }
+
+    /// Called on every reconcile (foreground, every monitor wake): if the 10 minutes are up, lift it.
+    static func expireIfDue(_ store: ManagedSettingsStore) {
+        let u = until
+        if u > 0 && u <= Date().timeIntervalSince1970 { stop(store) }
     }
 }

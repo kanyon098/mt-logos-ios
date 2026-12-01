@@ -62,7 +62,9 @@ final class AppBlocking {
     func setAppStoreBlocked(_ on: Bool, completion: @escaping (Bool) -> Void) {
         guard on else {
             UserDefaults.standard.set(false, forKey: appStoreBlockedKey)
-            store.application.blockedApplications = []
+            // 2026-12-01: remove only the App Store entry (the Settings test may be using the same set).
+            let rest = (store.application.blockedApplications ?? []).filter { $0.bundleIdentifier != appStoreBundleID }
+            store.application.blockedApplications = rest
             completion(true)
             return
         }
@@ -72,7 +74,9 @@ final class AppBlocking {
                 return
             }
             UserDefaults.standard.set(true, forKey: appStoreBlockedKey)
-            store.application.blockedApplications = [Application(bundleIdentifier: appStoreBundleID)]
+            var withStore = store.application.blockedApplications ?? []
+            withStore.insert(Application(bundleIdentifier: appStoreBundleID))
+            store.application.blockedApplications = withStore
             completion(true)
         }
     }
@@ -128,7 +132,9 @@ final class AppBlocking {
     /// its own, it just remembers what the person chose last.
     func reapplyAppStoreBlock() {
         if isAppStoreBlocked() {
-            store.application.blockedApplications = [Application(bundleIdentifier: appStoreBundleID)]
+            var merged = store.application.blockedApplications ?? []
+            merged.insert(Application(bundleIdentifier: appStoreBundleID))
+            store.application.blockedApplications = merged
         }
     }
 
@@ -398,6 +404,14 @@ final class AppBlocking {
             req.httpBody = Data("{}".utf8)
             if let (_, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 { ScreenTimeWatch.markReported() }
         }
+    }
+
+    /// A one-time wake at the expiry minute, so the 10-minute test lifts even if the app is closed.
+    func scheduleSettingsTestExpiry() {
+        let due = Date().addingTimeInterval(600)
+        let c = Calendar.current.dateComponents([.hour, .minute], from: due)
+        let end = Calendar.current.dateComponents([.hour, .minute], from: due.addingTimeInterval(120))
+        try? center.startMonitoring(DeviceActivityName("hb|settingstest"), during: DeviceActivitySchedule(intervalStart: c, intervalEnd: end, repeats: false))
     }
 
     /// One-tap fix from the page: ask for Screen Time access again, then re-apply every block.
