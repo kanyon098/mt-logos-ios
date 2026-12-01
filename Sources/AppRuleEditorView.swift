@@ -541,7 +541,7 @@ private struct TimeWindowRow: View {
                     }
                 ), displayedComponents: .hourAndMinute).labelsHidden()
             }
-            Text("Same day only â€” this can't cross midnight yet.")
+            Text("Each window must end by 23:59.")
                 .font(.caption2)
                 .foregroundColor(.secondary)
         }
