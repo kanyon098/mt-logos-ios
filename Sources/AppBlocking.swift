@@ -406,14 +406,6 @@ final class AppBlocking {
         }
     }
 
-    /// A one-time wake at the expiry minute, so the 10-minute test lifts even if the app is closed.
-    func scheduleSettingsTestExpiry() {
-        let due = Date().addingTimeInterval(600)
-        let c = Calendar.current.dateComponents([.hour, .minute], from: due)
-        let end = Calendar.current.dateComponents([.hour, .minute], from: due.addingTimeInterval(120))
-        try? center.startMonitoring(DeviceActivityName("hb|settingstest"), during: DeviceActivitySchedule(intervalStart: c, intervalEnd: end, repeats: false))
-    }
-
     /// One-tap fix from the page: ask for Screen Time access again, then re-apply every block.
     func restoreScreenTime() {
         Task { @MainActor in
