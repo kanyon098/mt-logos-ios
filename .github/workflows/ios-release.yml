@@ -146,6 +146,8 @@ jobs:
                    need solving; this one missing line was the actual bug the whole time. -->
               <key>com.mtlogos.app.shieldconfig</key>
               <string>Mt Logos Shield Extension</string>
+              <key>com.mtlogos.app.widget</key>
+              <string>Mt Logos Widget Extension</string>
             </dict>
           </dict>
           </plist>

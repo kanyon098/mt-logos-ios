@@ -17,6 +17,8 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Sources
+        excludes:
+          - "Widget/**"      # the widget has its own @main and belongs only in the KIWidget target
       # .xcassets must be listed under `sources`, not `resources` - under
       # `resources` XcodeGen adds it as a plain folder reference (copied
       # verbatim, never run through Xcode's asset-catalog compiler), which is
@@ -344,6 +346,10 @@ targets:
       # Apple Developer Portal.
       - target: ShieldConfig
         embed: true
+      # Home-screen key indicator widget (2026-12-03, branch feat/ki-widget). Needs its own App ID
+      # (com.mtlogos.app.widget) with the App Groups capability; see liam\plans\key-indicator-widget-PLAN.md.
+      - target: KIWidget
+        embed: true
 
   # Conditional app-blocking rules (2026-10-11) — Kanyon wants, per app: a default of
   # fully blocked, then progressively deeper opt-in tiers (unlock windows -> daily/
@@ -530,3 +536,38 @@ targets:
         # Own distinct profile name, same -allowProvisioningUpdates auto-create/reuse
         # pattern as the main app's and MonitorExtension's.
         PROVISIONING_PROFILE_SPECIFIER: "Mt Logos Shield Extension"
+
+  # Home-screen key indicator widget (2026-12-03). Read-only: draws the snapshot the app stores in the
+  # App Group (WidgetBridge.swift). No network, no Family Controls, no location.
+  KIWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Sources/Widget
+      - path: Sources/PrivacyInfo.xcprivacy
+    info:
+      path: Generated/KIWidget-Info.plist
+      properties:
+        CFBundleDisplayName: Key indicator
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Generated/KIWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.mtlogos.app
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mtlogos.app.widget
+        PRODUCT_NAME: "MtLogos Widget"
+        # Must match the main target's version exactly (same rule as the other extensions).
+        MARKETING_VERSION: "5.0.2"
+        CURRENT_PROJECT_VERSION: "63"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        DEVELOPMENT_TEAM: QKPAT27SX9
+        SKIP_INSTALL: true
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "Apple Distribution"
+        PROVISIONING_PROFILE_SPECIFIER: "Mt Logos Widget Extension"
