@@ -39,6 +39,17 @@ final class DnsFilter {
         }
     }
 
+    /// 2026-12-02: whether a Switchback DNS setting is SAVED, and whether iOS has it ENABLED (chosen in Settings). Reported separately from the
+    /// Screen Time filter, which is what the Block adult content switch follows.
+    static func state(completion: @escaping (Bool, Bool) -> Void) {
+        let manager = NEDNSSettingsManager.shared()
+        manager.loadFromPreferences { error in
+            let saved = error == nil && manager.dnsSettings != nil
+            let enabled = error == nil && manager.isEnabled
+            DispatchQueue.main.async { completion(saved, enabled) }
+        }
+    }
+
     /// Prompts the system "Allow DNS Settings" dialog and, once approved, routes the
     /// device's DNS through mtlogos.com/dns-query. DoH (DNS-over-HTTPS) — the same
     /// transport the server route already speaks — rather than DoT, since it's a plain
