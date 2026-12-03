@@ -334,6 +334,7 @@ final class AppBlocking {
 
     func reconcileShields() {
         syncCustomSites(); ShieldReconciler.reconcile(store); reapplyDeletionBlock()
+        LocationRuleMonitor.shared.sync()   // 2026-12-02: re-check the location on every foreground, not only at launch
         ScreenTimeWatch.check(store)
         reportScreenTimeLostIfStillLost()
         registerAndPingCheckIn()

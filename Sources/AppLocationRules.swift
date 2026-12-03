@@ -55,7 +55,9 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             let id = regionId(token)
             wantedIds.insert(id)
             let center = CLLocationCoordinate2D(latitude: loc.lat, longitude: loc.lng)
-            let radius = min(max(loc.radiusMeters, 100), min(manager.maximumRegionMonitoringDistance, 20000))
+            // 2026-12-02: an ALLOWED zone gets 50 m of slack so standing on the edge (or GPS being a little off) is allowed. A BLOCKED zone is never widened or narrowed.
+            let base = loc.allowInside ? loc.radiusMeters + 50 : loc.radiusMeters
+            let radius = min(max(base, 100), min(manager.maximumRegionMonitoringDistance, 20000))
             if let existing = manager.monitoredRegions.first(where: { $0.identifier == id }) as? CLCircularRegion,
                existing.center.latitude == center.latitude, existing.center.longitude == center.longitude, existing.radius == radius {
                 manager.requestState(for: existing)
@@ -68,6 +70,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             }
         }
         for r in manager.monitoredRegions where !wantedIds.contains(r.identifier) { manager.stopMonitoring(for: r) }
+        // 2026-12-02: also take ONE fresh fix now (the region callbacks can lag by minutes). Used only to say "inside" for allowed zones, below.
+        if !wanted.isEmpty, manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways { manager.requestLocation() }
         for (token, _) in wanted { reconcile(token) }
     }
 
@@ -116,6 +120,25 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         default: handle(region, inside: nil)
         }
     }
+
+    /// A fresh fix can only turn an ALLOWED zone to "inside" (distance within radius + GPS accuracy (capped at 100 m) + 25 m). It never changes a
+    /// blocked zone and never sets anything to "outside"; the region callbacks keep doing that. Layer locking is not involved.
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
+        let rulesStore = AppBlockingRulesStore.shared
+        var changed = false
+        for (token, rule) in rulesStore.loadAll() {
+            guard let l = rule.location, l.allowInside else { continue }
+            let d = fix.distance(from: CLLocation(latitude: l.lat, longitude: l.lng))
+            let slack = min(max(fix.horizontalAccuracy, 0), 100) + 25
+            if d <= l.radiusMeters + slack, rulesStore.locationInside(for: token) != true {
+                rulesStore.setLocationInside(true, for: token)
+                changed = true
+            }
+        }
+        if changed { ShieldReconciler.reconcile(store) }
+    }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
 
     func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) { handle(region, inside: true) }
     func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) { handle(region, inside: false) }
