@@ -36,6 +36,7 @@ struct AppRuleListView: View {
                     canEdit: canEdit,
                     layerLocking: layerLocking,
                     isPending: stillPending.contains(token),
+                    reasonText: { RuleDecision.text(RuleDecision.nowReason(token: token, rule: AppBlockingRulesStore.shared.rule(for: token))) },
                     onConfirm: { confirmed in
                         rules[token] = confirmed
                         stillPending.remove(token)
@@ -110,7 +111,11 @@ struct AppRuleEditView: View {
     @State private var showTighten = false
     @State private var tightenPending: AppBlockRule? = nil
 
-    init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, onConfirm: @escaping (AppBlockRule) -> Void = { _ in }, onChange: @escaping (AppBlockRule) -> Void) {
+    /// 2026-12-02: plain "why is this app blocked right now" line (nil for an app that is not blocked yet).
+    let reasonText: (() -> String)?
+
+    init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, reasonText: (() -> String)? = nil, onConfirm: @escaping (AppBlockRule) -> Void = { _ in }, onChange: @escaping (AppBlockRule) -> Void) {
+        self.reasonText = reasonText
         _rule = State(initialValue: rule)
         self.canEdit = canEdit
         self.layerLocking = layerLocking
@@ -129,6 +134,11 @@ struct AppRuleEditView: View {
         Form {
             if let warning {
                 Section { Text(warning).font(.caption).foregroundColor(.red) }
+            }
+            if !isPending, let reasonText {
+                Section(footer: Text(DecisionLog.lines.last.map { "Last check: " + $0 } ?? "")) {
+                    Text(reasonText()).font(.subheadline.weight(.semibold))
+                }
             }
             if isPending {
                 Section(footer: Text("Not blocked yet. Turn on Full block, or set times and limits below, then tap Save. Nothing is restricted until you do.")) {

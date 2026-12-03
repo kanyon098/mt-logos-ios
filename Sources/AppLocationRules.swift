@@ -125,6 +125,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     /// blocked zone and never sets anything to "outside"; the region callbacks keep doing that. Layer locking is not involved.
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
+        // 2026-12-02: remember when and how exactly we last knew where the phone was (numbers only), so a later bug can be told apart from a stale fix.
+        UserDefaults(suiteName: "group.com.mtlogos.app")?.set("fixAge0 acc=\(Int(fix.horizontalAccuracy))m", forKey: "mtlogos.loc.lastFix")
         let rulesStore = AppBlockingRulesStore.shared
         var changed = false
         for (token, rule) in rulesStore.loadAll() {

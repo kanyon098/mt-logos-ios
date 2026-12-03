@@ -467,18 +467,13 @@ enum ShieldReconciler {
         let minuteOfDay = (c.hour ?? 0) * 60 + (c.minute ?? 0)
         var apps = store.shield.applications ?? []
         let before = apps
+        var reasonCounts: [String: Int] = [:]
         for (token, rule) in rulesStore.loadAll() {
-            var allowed = !tampered && !rule.isFullyBlocked
-            if allowed, !rule.unlockWindows.isEmpty {
-                allowed = rule.unlockWindows.contains { $0.contains(minuteOfDay: minuteOfDay) }
-            }
-            if allowed, rule.location != nil {
-                allowed = rule.locationAllows(inside: rulesStore.locationInside(for: token))
-            }
-            if allowed, let fired = rulesStore.thresholdFiredPeriodKey(for: token),
-               fired == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod, at: now) {
-                allowed = false
-            }
+            // 2026-12-02: ONE pure decision (RuleDecision) shared with the editor's "why is this blocked" line and mirrored by the offline tests.
+            let limitFired = rulesStore.thresholdFiredPeriodKey(for: token).map { $0 == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod, at: now) } ?? false
+            let reason = RuleDecision.evaluate(rule, minuteOfDay: minuteOfDay, locationInside: rulesStore.locationInside(for: token), tampered: tampered, limitFired: limitFired)
+            reasonCounts[reason.rawValue, default: 0] += 1
+            let allowed = (reason == .allowed)
             if !allowed {
                 apps.insert(token)
             } else if apps.contains(token) {
@@ -490,6 +485,7 @@ enum ShieldReconciler {
             }
         }
         if apps != before { store.shield.applications = apps.isEmpty ? nil : apps }
+        DecisionLog.record(reasonCounts, now: now)
         // 2026-11-29: the website follows the app. A site's domains are blocked exactly while that app's shield is up.
         var domains = CustomSites.hosts   // the person's own list is always blocked
         for (token, rule) in rulesStore.loadAll() where rule.websiteOn && apps.contains(token) {
@@ -611,5 +607,57 @@ enum PhoneCheckIn {
         req.httpMethod = "GET"
         group?.set(Date().timeIntervalSince1970, forKey: lastKey)
         URLSession.shared.dataTask(with: req).resume()
+    }
+}
+
+/// Why an app is blocked or allowed right now (2026-12-02). PURE: no stores, no clock, no location; everything comes in as arguments, so it is easy to
+/// mirror in the offline tests (worker/test-rule-evaluator.mjs). Rule: times AND place must both allow; a time limit that is used up also blocks.
+enum RuleBlockReason: String { case allowed, fullBlock, clockTamper, outsideTimes, outsidePlace, inBlockedPlace, unknownPlace, limitReached }
+enum RuleDecision {
+    static func evaluate(_ rule: AppBlockRule, minuteOfDay: Int, locationInside: Bool?, tampered: Bool, limitFired: Bool) -> RuleBlockReason {
+        if tampered { return .clockTamper }
+        if rule.isFullyBlocked { return .fullBlock }
+        if !rule.unlockWindows.isEmpty, !rule.unlockWindows.contains(where: { $0.contains(minuteOfDay: minuteOfDay) }) { return .outsideTimes }
+        if let loc = rule.location, !rule.locationAllows(inside: locationInside) {
+            if locationInside == nil { return .unknownPlace }
+            return loc.allowInside ? .outsidePlace : .inBlockedPlace
+        }
+        if limitFired { return .limitReached }
+        return .allowed
+    }
+    static func text(_ r: RuleBlockReason) -> String {
+        switch r {
+        case .allowed: return "Allowed now"
+        case .fullBlock: return "Blocked now: full block"
+        case .clockTamper: return "Blocked now: your clock looked changed"
+        case .outsideTimes: return "Blocked now: outside your unlock times"
+        case .outsidePlace: return "Blocked now: outside the allowed place"
+        case .inBlockedPlace: return "Blocked now: you are in a blocked place"
+        case .unknownPlace: return "Blocked now: your place is not known yet"
+        case .limitReached: return "Blocked now: your time limit is used up"
+        }
+    }
+    /// The same decision for one saved rule, read from the stores right now (used by the rule screen).
+    static func nowReason(token: ApplicationToken, rule: AppBlockRule, now: Date = Date()) -> RuleBlockReason {
+        let rs = AppBlockingRulesStore.shared
+        let c = Calendar.current.dateComponents([.hour, .minute], from: now)
+        let limitFired = rs.thresholdFiredPeriodKey(for: token).map { $0 == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod, at: now) } ?? false
+        return evaluate(rule, minuteOfDay: (c.hour ?? 0) * 60 + (c.minute ?? 0), locationInside: rs.locationInside(for: token), tampered: ClockIntegrityGuard.wasTamperedRecently(), limitFired: limitFired)
+    }
+}
+
+/// Small local diagnostic log (App Group, last 30 lines, counts only: no coordinates, no app names). One line per change of outcome.
+enum DecisionLog {
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    private static let key = "mtlogos.decision.log"
+    static var lines: [String] { group?.stringArray(forKey: key) ?? [] }
+    static func record(_ counts: [String: Int], now: Date = Date()) {
+        guard !counts.isEmpty else { return }
+        let body = counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        var l = lines
+        if let last = l.last, last.hasSuffix(body) { return }
+        let c = Calendar.current.dateComponents([.hour, .minute], from: now)
+        l.append(String(format: "%02d:%02d ", c.hour ?? 0, c.minute ?? 0) + body)
+        group?.set(Array(l.suffix(30)), forKey: key)
     }
 }
