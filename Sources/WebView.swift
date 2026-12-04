@@ -302,9 +302,15 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                     let arg = ok ? "true" : "false, " + jsStringLiteral(errorMessage ?? "Could not turn it on.")
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__dnsFilterResult && window.__dnsFilterResult(\(arg))")
                 }
-            case "dnsSelected":
-                DnsFilter.state { saved, enabled in
-                    AppDelegate.shared?.webView?.evaluateJavaScript("window.__dnsSelectedResult && window.__dnsSelectedResult(\(saved ? "true" : "false"), \(enabled ? "true" : "false"))")
+            case "dnsSelected", "dnsGuardOn", "dnsGuardOff":
+                // 2026-12-03: also reports the DNS guard switch and whether browsers are really blocked now (store readback).
+                // The page decides who may turn the guard off (partner gate), same model as the clock switch.
+                if command != "dnsSelected" { DnsGuard.setOn(command == "dnsGuardOn"); DnsGuard.apply() }
+                AppBlocking.shared.checkDnsGuard {
+                    DnsFilter.state { saved, enabled in
+                        let paused = DnsGuard.wanted && DnsGuard.applied
+                        AppDelegate.shared?.webView?.evaluateJavaScript("window.__dnsSelectedResult && window.__dnsSelectedResult(\(saved ? "true" : "false"), \(enabled ? "true" : "false"), \(DnsGuard.on ? "true" : "false"), \(paused ? "true" : "false"))")
+                    }
                 }
             case "disable":
                 AppBlocking.shared.setAdultContent(false, dnsToken: nil) { ok, errorMessage in

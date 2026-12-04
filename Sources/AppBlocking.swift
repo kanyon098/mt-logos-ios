@@ -1,7 +1,9 @@
 import DeviceActivity
 import FamilyControls
 import ManagedSettings
+import NetworkExtension
 import SwiftUI
+import UserNotifications
 import WebKit   // only for AppDelegate.shared?.webView?.evaluateJavaScript in logChange() below
 
 /// Same escaping WebView.swift's own private jsStringLiteral() does — duplicated
@@ -309,6 +311,7 @@ final class AppBlocking {
         guard on else {
             DesiredProtection.setAdultContent(false)
             UserDefaults(suiteName: "group.com.mtlogos.app")?.set(false, forKey: "mtlogos.dns.wasEnabled")   // turned off on purpose: not an alert
+            DnsGuard.setDnsOff(false); DnsGuard.apply()   // adult content off: the DNS guard has nothing to guard
             ShieldReconciler.reconcile(store)
             DnsFilter.disable { _, _ in completion(true, nil) }
             return
@@ -370,8 +373,48 @@ final class AppBlocking {
         }
     }
 
+    /// 2026-12-03 DNS guard: listens for iOS saying the DNS setting changed while this app is running (foreground or briefly in the background).
+    private var dnsObserver: NSObjectProtocol?
+    private func observeDnsChanges() {
+        guard dnsObserver == nil else { return }
+        dnsObserver = NotificationCenter.default.addObserver(forName: .NEDNSSettingsConfigurationDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.checkDnsGuard()
+        }
+    }
+
+    /// 2026-12-03 DNS guard. Switchback DNS selected again: lift the browser block at once. Not selected (and it was set up): read again
+    /// after 8 seconds (the setting can read off for a moment at launch) and only then block the browsers and post one local notice.
+    func checkDnsGuard(completion: (() -> Void)? = nil) {
+        let g = UserDefaults(suiteName: "group.com.mtlogos.app")
+        DnsFilter.state { saved, enabled in
+            let setUp = saved || g?.bool(forKey: "mtlogos.dns.wasEnabled") == true
+            if enabled || !setUp || !DesiredProtection.adultContent {
+                DnsGuard.setDnsOff(false); DnsGuard.apply(); completion?(); return
+            }
+            if DnsGuard.dnsOff { DnsGuard.apply(); completion?(); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                DnsFilter.state { saved2, enabled2 in
+                    if !enabled2 && (saved2 || setUp) && DesiredProtection.adultContent {
+                        DnsGuard.setDnsOff(true); DnsGuard.apply()
+                        if DnsGuard.wanted { Self.postDnsGuardNotice() }
+                    }
+                    completion?()
+                }
+            }
+        }
+    }
+
+    private static func postDnsGuardNotice() {
+        let c = UNMutableNotificationContent()
+        c.title = "Switchback DNS is off"
+        c.body = "Browsers are paused. Turn it back on: Settings > General > VPN & Device Management > DNS > Switchback. Then open Switchback."
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "mtlogos.dnsGuard", content: c, trigger: nil))
+    }
+
     /// The DNS filter is an extra layer. If it WAS on and is now off (removed in iPhone Settings), tell the server once per event.
     private func watchDnsSetting() {
+        observeDnsChanges()
+        checkDnsGuard()
         let g = UserDefaults(suiteName: "group.com.mtlogos.app")
         DnsFilter.isEnabled { [weak self] on in
             if on { g?.set(true, forKey: "mtlogos.dns.wasEnabled"); g?.set(false, forKey: "mtlogos.dns.lostReported"); return }

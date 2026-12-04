@@ -550,6 +550,36 @@ enum DesiredProtection {
     }
 }
 
+/// DNS guard (2026-12-03). Apple gives apps NO way to lock the DNS choice in Settings (no ManagedSettings DNS/network setting;
+/// the DNS profile's "Prohibit disablement" is MDM only). Substitute: while Block adult content is on and Switchback DNS was set
+/// up but is not selected, the main browsers are blocked (hidden) through Screen Time, in their OWN named store so clearing it
+/// never touches any other block. Apple's adult web filter (.auto) stays on either way. Only the main app reads the DNS state
+/// (dnsOff); the monitor extension only re-applies what was stored. Never includes this app, Phone, Messages, Maps or Settings.
+enum DnsGuard {
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    static let storeName = ManagedSettingsStore.Name("mtlogos.dnsGuard")
+    static let browsers = ["com.apple.mobilesafari", "com.google.chrome.ios", "org.mozilla.ios.Firefox", "org.mozilla.ios.Focus",
+                           "com.microsoft.msedge", "com.brave.ios.browser", "com.duckduckgo.mobile.ios"]
+    /// The person's switch. ON by default; turning it off is a loosening (partner gate in the page).
+    static var on: Bool { group?.object(forKey: "mtlogos.dnsGuard.on") as? Bool ?? true }
+    static func setOn(_ v: Bool) { group?.set(v, forKey: "mtlogos.dnsGuard.on") }
+    /// Last DNS reading by the main app: Switchback DNS set up (or was on) but not selected now.
+    static var dnsOff: Bool { group?.bool(forKey: "mtlogos.dnsGuard.dnsOff") ?? false }
+    static func setDnsOff(_ v: Bool) { group?.set(v, forKey: "mtlogos.dnsGuard.dnsOff") }
+    static var wanted: Bool { DesiredProtection.adultContent && on && dnsOff }
+    /// True when the browser block is really in the store (readback), not just wanted.
+    static var applied: Bool { ManagedSettingsStore(named: storeName).application.blockedApplications?.isEmpty == false }
+    static func apply() {
+        let s = ManagedSettingsStore(named: storeName)
+        if wanted {
+            let want = Set(browsers.map { Application(bundleIdentifier: $0) })
+            if s.application.blockedApplications != want { s.application.blockedApplications = want }
+        } else if s.application.blockedApplications != nil {
+            s.application.blockedApplications = nil
+        }
+    }
+}
+
 /// The person's own "Blocked websites" list (2026-11-30), kept in the App Group so the monitor extension can apply it
 /// too. It is blocked on the device with the Screen Time website block, so it works with Content blocking OFF.
 enum CustomSites {

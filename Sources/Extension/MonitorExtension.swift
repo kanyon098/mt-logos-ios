@@ -59,6 +59,7 @@ class MonitorExtension: DeviceActivityMonitor {
         ClockIntegrityGuard.checkAndRecord()
         ShieldReconciler.reconcile(store)
         DesiredProtection.reapply(store)
+        DnsGuard.apply()               // re-applies the stored DNS-off browser block; the extension never reads DNS itself
         ScreenTimeWatch.check(store)   // the app reports it to the server on its next foreground
         PhoneCheckIn.ping()
     }
