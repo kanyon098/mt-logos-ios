@@ -159,6 +159,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         // Bridge for the second blocking-unlock condition (location) — see
         // "blockLocation" below and BlockLocation.swift.
         webView.configuration.userContentController.add(self, name: "blockLocation")
+        // Bridge feeding the home-screen key indicator widget — see WidgetBridge.swift.
+        webView.configuration.userContentController.add(self, name: "widgetData")
         // A shield picked in an earlier session should still be in force on this one —
         // DnsFilter has no equivalent because NEDNSSettingsManager's setting already
         // persists itself at the OS level; ManagedSettingsStore does too, but applying it
@@ -250,6 +252,10 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                                 didReceive message: WKScriptMessage) {
         if message.name == "haptic" {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            return
+        }
+        if message.name == "widgetData" {
+            WidgetBridge.store(message.body)
             return
         }
         if message.name == "apnsRegister" {
