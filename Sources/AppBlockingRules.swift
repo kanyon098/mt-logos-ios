@@ -506,7 +506,20 @@ enum WebDomainBlocker {
     /// 2026-12-01: .auto() is the Screen Time adult-content filter (works in Safari); .specific() only blocks the listed
     /// domains and is reported not to apply in Safari, so it is used only when the adult filter is off. The readback
     /// decides lastApplyOk, so a block that did not stick is reported, never assumed.
-    static func apply(_ domains: Set<String>, adult: Bool, _ store: ManagedSettingsStore) {
+    /// 2026-12-04: search loopholes Apple's adult filter does not treat as adult (Yandex and its own names, the same ones on the
+    /// Switchback DNS list), blocked by Apple's filter itself so they stay blocked with DNS off and the app closed.
+    static let adultLoopholes: [String] = ["yandex.com", "yandex.ru", "yandex.net", "yandex.kz", "yandex.by", "yandex.com.tr", "ya.ru",
+                                           "yastatic.net", "yastat.net", "yadi.sk", "ya.cc", "turbopages.org", "xn--d1acpjx3f.xn--p1ai"]
+    /// Apple's limit (WebContentSettings.FilterPolicy.auto docs): up to 50 blocked domains at once. Loopholes first, then the person's list.
+    static let appleMax = 50
+    static func apply(_ requested: Set<String>, adult: Bool, _ store: ManagedSettingsStore) {
+        var domains = requested
+        if adult {
+            let rest = requested.subtracting(adultLoopholes).sorted()
+            domains = Set(adultLoopholes + rest.prefix(max(0, appleMax - adultLoopholes.count)))
+        } else if domains.count > appleMax {
+            domains = Set(domains.sorted().prefix(appleMax))
+        }
         let wd = Set(domains.map { WebDomain(domain: $0) })
         func matches() -> Bool {
             switch store.webContent.blockedByFilter {

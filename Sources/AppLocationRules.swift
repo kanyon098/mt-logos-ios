@@ -142,7 +142,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
 
-    func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) { handle(region, inside: true) }
-    func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) { handle(region, inside: false) }
+    // 2026-12-04: a region wake also re-checks the DNS guard (the app is awake in the background anyway).
+    func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) { handle(region, inside: true); AppBlocking.shared.checkDnsGuard() }
+    func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) { handle(region, inside: false); AppBlocking.shared.checkDnsGuard() }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { syncNow() }
 }

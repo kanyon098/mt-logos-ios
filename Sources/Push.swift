@@ -1,3 +1,4 @@
+import BackgroundTasks
 import UIKit
 import WebKit
 import UserNotifications
@@ -27,7 +28,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         AppDelegate.shared = self
         UNUserNotificationCenter.current().delegate = self
         application.applicationIconBadgeNumber = 0
+        // 2026-12-04 DNS guard: background DNS check (iOS decides when; asked for every 15 minutes).
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.dnsTaskId, using: nil) { task in
+            Self.scheduleDnsCheck()
+            AppBlocking.shared.checkDnsGuard { task.setTaskCompleted(success: true) }
+        }
+        Self.scheduleDnsCheck()
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            Self.scheduleDnsCheck()
+        }
         return true
+    }
+
+    static let dnsTaskId = "com.mtlogos.app.dnscheck"
+    static func scheduleDnsCheck() {
+        let r = BGAppRefreshTaskRequest(identifier: dnsTaskId)
+        r.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(r)
     }
 
     // The server side of this (bumpBadgeCount / pending_badge_count reset in
