@@ -317,6 +317,7 @@ final class AppBlocking {
             return
         }
         DesiredProtection.setAdultContent(true)
+        DnsGuard.setOn(true)   // 2026-12-03: the adult toggle is the master switch; ON sets everything up again, guard included
         Task { @MainActor in
             guard await ensureAuthorized() else {
                 completion(false, "Screen Time access is needed. Allow it in iPhone Settings > Screen Time > Apps With Screen Time Access.")
@@ -407,7 +408,7 @@ final class AppBlocking {
     private static func postDnsGuardNotice() {
         let c = UNMutableNotificationContent()
         c.title = "Switchback DNS is off"
-        c.body = "Browsers are paused. Turn it back on: Settings > General > VPN & Device Management > DNS > Switchback. Then open Switchback."
+        c.body = "Browsers and blocked apps are paused. Turn it back on: Settings > General > VPN & Device Management > DNS > Switchback. Then open Switchback."
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "mtlogos.dnsGuard", content: c, trigger: nil))
     }
 

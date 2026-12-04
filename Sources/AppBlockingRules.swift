@@ -574,8 +574,13 @@ enum DnsGuard {
         if wanted {
             let want = Set(browsers.map { Application(bundleIdentifier: $0) })
             if s.application.blockedApplications != want { s.application.blockedApplications = want }
-        } else if s.application.blockedApplications != nil {
-            s.application.blockedApplications = nil
+            // Every app with a rule is shielded too, even inside its unlock time or place, until DNS is back.
+            let apps = Set(AppBlockingRulesStore.shared.loadAll().keys)
+            let shieldWant: Set<ApplicationToken>? = apps.isEmpty ? nil : apps
+            if s.shield.applications != shieldWant { s.shield.applications = shieldWant }
+        } else {
+            if s.application.blockedApplications != nil { s.application.blockedApplications = nil }
+            if s.shield.applications != nil { s.shield.applications = nil }
         }
     }
 }

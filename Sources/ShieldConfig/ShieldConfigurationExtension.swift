@@ -34,7 +34,18 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
    are left unset so iOS's own default ("Close") still applies; only the
    background and icon are actually being customized here. */
 private func mtLogosShieldConfiguration() -> ShieldConfiguration {
-    ShieldConfiguration(
+    // 2026-12-03 DNS guard: while Switchback DNS is off (and the guard is on), say how to turn it back on.
+    let g = UserDefaults(suiteName: "group.com.mtlogos.app")
+    if g?.bool(forKey: "mtlogos.dnsGuard.dnsOff") == true, g?.bool(forKey: "mtlogos.desired.adultContent") == true,
+       (g?.object(forKey: "mtlogos.dnsGuard.on") as? Bool ?? true) {
+        return ShieldConfiguration(
+            backgroundColor: .black,
+            icon: UIImage(named: "ShieldLogo"),
+            title: ShieldConfiguration.Label(text: "Switchback DNS is off", color: .white),
+            subtitle: ShieldConfiguration.Label(text: "Turn it back on: Settings > General > VPN & Device Management > DNS > Switchback. Then open Switchback.", color: .lightGray)
+        )
+    }
+    return ShieldConfiguration(
         backgroundColor: .black,
         icon: UIImage(named: "ShieldLogo")
     )
