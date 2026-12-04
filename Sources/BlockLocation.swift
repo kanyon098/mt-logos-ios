@@ -31,9 +31,9 @@ final class BlockLocation: NSObject, CLLocationManagerDelegate {
     private override init() {
         super.init()
         manager.delegate = self
-        // Hundred-meter accuracy is plenty of margin for a half-mile (800m) radius,
-        // and resolves faster / uses less power than requesting Best.
-        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        // 2026-12-03: places can be as small as 50 ft, so ask for the best fix. The check is a
+        // short burst (at most 6 s, stops early on a good fix), never continuous tracking.
+        manager.desiredAccuracy = kCLLocationAccuracyBest
     }
 
     struct CheckResult {
@@ -71,7 +71,16 @@ final class BlockLocation: NSObject, CLLocationManagerDelegate {
             let miles = meters / 1609.34
             distances.append(PlaceDistance(id: place.id, miles: miles))
             if nearestMiles == nil || miles < nearestMiles! { nearestLabel = place.label; nearestMiles = miles }
-            if meters <= place.radiusMiles * 1609.34 { atLocation = true }
+            // 2026-12-03: an unlock place works like an ALLOWED zone, so GPS error counts in the user's favor
+            // (standing on the pin is never refused because of noise), capped at 50 m so a bad fix cannot unlock far away.
+            let slack = min(max(location.horizontalAccuracy, 0), 50)
+            if meters <= place.radiusMiles * 1609.34 + slack { atLocation = true }
+        }
+        if !atLocation, location.horizontalAccuracy > 50 {
+            let feet = Int(location.horizontalAccuracy * 3.28084)
+            return CheckResult(atLocation: false, nearestLabel: nearestLabel, nearestMiles: nearestMiles,
+                               error: "Your location is only exact to about \(feet) ft right now. Step near a window or outside and try again.",
+                               distances: distances)
         }
         return CheckResult(atLocation: atLocation, nearestLabel: nearestLabel, nearestMiles: nearestMiles, error: nil, distances: distances)
     }
@@ -113,23 +122,46 @@ final class BlockLocation: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    // 2026-12-03: collect fixes for up to 6 s (stop early at 15 m or better) and return the most exact one.
+    private var samples: [CLLocation] = []
+    private var sampleRun = 0
+
     private func currentLocation() async -> CLLocation? {
         await withCheckedContinuation { continuation in
-            locationContinuation = continuation
-            manager.requestLocation()
+            DispatchQueue.main.async {
+                if let old = self.locationContinuation { self.locationContinuation = nil; old.resume(returning: nil) }
+                self.locationContinuation = continuation
+                self.samples = []
+                self.sampleRun += 1
+                let run = self.sampleRun
+                self.manager.startUpdatingLocation()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if run == self.sampleRun { self.finishSampling() } }
+            }
         }
     }
 
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    private func finishSampling() {
+        manager.stopUpdatingLocation()
         guard let continuation = locationContinuation else { return }
         locationContinuation = nil
-        continuation.resume(returning: locations.last)
+        sampleRun += 1
+        continuation.resume(returning: samples.min(by: { $0.horizontalAccuracy < $1.horizontalAccuracy }))
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        DispatchQueue.main.async {
+            guard self.locationContinuation != nil else { return }
+            self.samples += locations.filter { $0.horizontalAccuracy >= 0 && abs($0.timestamp.timeIntervalSinceNow) < 30 }
+            if let best = self.samples.map(\.horizontalAccuracy).min(), best <= 15 { self.finishSampling() }
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        guard let continuation = locationContinuation else { return }
-        locationContinuation = nil
-        continuation.resume(returning: nil)
+        DispatchQueue.main.async {
+            // "Location unknown" is temporary; keep waiting until the 6 s deadline. Anything else ends the burst.
+            if (error as? CLError)?.code == .locationUnknown { return }
+            self.finishSampling()
+        }
     }
 
     private struct Place: Decodable { let id: Int; let label: String; let lat: Double; let lng: Double; let radiusMiles: Double }
