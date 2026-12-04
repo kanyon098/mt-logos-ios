@@ -1,7 +1,7 @@
-# XcodeGen spec — generates MtLogos.xcodeproj at CI build time so nobody has to
+﻿# XcodeGen spec â€” generates MtLogos.xcodeproj at CI build time so nobody has to
 # hand-author (or hand-edit) a project.pbxproj on a machine that doesn't have Xcode.
 # The GitHub Actions workflow runs `xcodegen generate` before `xcodebuild`; there is
-# no committed .xcodeproj in this repo on purpose — this file is the single source
+# no committed .xcodeproj in this repo on purpose â€” this file is the single source
 # of truth for it.
 name: MtLogos
 options:
@@ -29,7 +29,7 @@ targets:
       path: Generated/Info.plist
       properties:
         # Declared EXPLICITLY, as build-setting references, because XcodeGen fills in
-        # its own defaults for any Info.plist key you don't list — and its default for
+        # its own defaults for any Info.plist key you don't list â€” and its default for
         # CFBundleShortVersionString is a literal "1.0". That is why bumping
         # MARKETING_VERSION below alone did nothing: the setting changed, the generated
         # plist still said 1.0, and Apple rejected the upload with 90062/90186 quoting
@@ -49,7 +49,7 @@ targets:
         # needs this key on the HOST app or it silently fails, regardless of which
         # in-page feature triggers it.
         NSCameraUsageDescription: "Switchback uses your camera to scan QR codes and take meal or gym photos within the app."
-        # Second blocking-unlock condition (2026-10-29) — BlockLocation.swift. Checked
+        # Second blocking-unlock condition (2026-10-29) â€” BlockLocation.swift. Checked
         # on demand only (one fix at a time, right when something tries to unlock), so
         # "When In Use" is enough; no NSLocationAlwaysAndWhenInUseUsageDescription key,
         # since this app never asks for or uses background/continuous tracking.
@@ -58,7 +58,7 @@ targets:
         # in the background with "Always" access. Only asked once a location rule is saved on an app. No new capability or entitlement.
         NSLocationAlwaysAndWhenInUseUsageDescription: "Switchback uses your location in the background only to apply the location rules you set on specific apps (for example: this app is blocked, or allowed, inside a circle you choose). Your location stays on your phone."
         CFBundleIconName: AppIcon
-    # Push Notifications capability — added 2026-09-24 for real APNs push (see
+    # Push Notifications capability â€” added 2026-09-24 for real APNs push (see
     # Push.swift / WebView.swift's "apnsRegister" handler / the APNs module in
     # worker/src/index.js). XcodeGen generates this entitlements file inline,
     # same "no checked-in file needed" pattern the Info.plist above already
@@ -66,7 +66,7 @@ targets:
     # for the named "Mt Logos App Store" profile) should also enable the Push
     # Notifications capability on the com.mtlogos.app App ID and regenerate
     # that profile to match automatically, given the App Store Connect API key
-    # already in use here — but this is the FIRST entitlement this project has
+    # already in use here â€” but this is the FIRST entitlement this project has
     # ever declared, so if a build fails on a provisioning/capability error
     # after this lands, enabling Push Notifications by hand once in Apple
     # Developer -> Identifiers -> com.mtlogos.app is the fallback.
@@ -74,9 +74,9 @@ targets:
       path: Generated/MtLogos.entitlements
       properties:
         aps-environment: production
-        # Content blocking (2026-10-08) — DnsFilter.swift/NEDNSSettingsManager. Needs
+        # Content blocking (2026-10-08) â€” DnsFilter.swift/NEDNSSettingsManager. Needs
         # this entitlement with "dns-settings" in the capability list (confirmed via
-        # Apple's own NetworkExtension docs), but — unlike Family Controls above —
+        # Apple's own NetworkExtension docs), but â€” unlike Family Controls above â€”
         # needs NO separate manual Apple approval; it's available to any paid developer
         # account the moment it's declared. -allowProvisioningUpdates on the archive
         # step should enable the matching App ID capability automatically, same as
@@ -85,16 +85,16 @@ targets:
         # on a provisioning/capability error after this lands.
         com.apple.developer.networking.networkextension:
           - dns-settings
-        # App-level blocking (2026-10-11) — AppBlocking.swift/FamilyActivityPicker +
+        # App-level blocking (2026-10-11) â€” AppBlocking.swift/FamilyActivityPicker +
         # ManagedSettingsStore. Separate from and unrelated to the DNS content-blocking
         # above: DNS stays the mechanism for adult-content website blocking (list never
         # leaves the server, nobody has to look at it to turn it on/off). This is only
-        # for blocking specific APPS (App Store, and later any app the user picks) —
+        # for blocking specific APPS (App Store, and later any app the user picks) â€”
         # Apple requires a human to select apps from its own on-screen picker for this,
         # which is fine here since app names aren't sensitive the way a website list is.
         # Family Controls needed Apple's manual entitlement approval (granted 2026-10-08,
         # confirmed in Apple Developer -> Certificates/Identifiers -> com.mtlogos.app)
-        # before it could ever be declared here — this is the first build to actually use
+        # before it could ever be declared here â€” this is the first build to actually use
         # it. -allowProvisioningUpdates on the archive step should pick up the matching
         # App ID capability automatically, same as Push Notifications/DNS did; enabling
         # Family Controls by hand once in Apple Developer -> Identifiers -> com.mtlogos.app
@@ -104,7 +104,7 @@ targets:
         # (Development/Distribution/App and Website Usage) + App Groups enabled on both
         # this App ID and com.mtlogos.app.monitor, both linked to group.com.mtlogos.app,
         # stale "Mt Logos App Store" profile deleted so a fresh one regenerates clean.
-        # App Group (2026-10-11) — lets the main app and the new MonitorExtension below
+        # App Group (2026-10-11) â€” lets the main app and the new MonitorExtension below
         # (a separate mini-binary Apple's system runs on its own schedule, not something
         # this app's own process controls) read/write the SAME stored app-blocking rules
         # (AppBlockingRules.swift). Plain UserDefaults is sandboxed per-target; an App
@@ -113,14 +113,14 @@ targets:
         # using the matching group id in both targets' entitlements.
         com.apple.security.application-groups:
           - group.com.mtlogos.app
-        # Universal Links (2026-10-20) — real bug reported live: an accountability
+        # Universal Links (2026-10-20) â€” real bug reported live: an accountability
         # partner's share link/referral link tapped on a phone with this app already
         # installed still opened mtlogos.com in Safari instead of this app. Root cause
         # was two separate gaps, both closed together: the Worker's
         # /.well-known/apple-app-site-association route (worker/src/index.js) builds its
         # `applinks.details[].appIDs` from the IOS_APP_ID var in wrangler.toml, which was
-        # empty — set to "QKPAT27SX9.com.mtlogos.app" (this project's own DEVELOPMENT_TEAM
-        # + bundle id, see below) in the same pass as this entitlement — but AASA alone
+        # empty â€” set to "QKPAT27SX9.com.mtlogos.app" (this project's own DEVELOPMENT_TEAM
+        # + bundle id, see below) in the same pass as this entitlement â€” but AASA alone
         # does nothing without the app ITSELF declaring it wants to handle mtlogos.com
         # links, which is this entitlement, never declared before now. See
         # ContentView.onOpenURL (WebView.swift) for the half that actually routes an
@@ -133,15 +133,15 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.mtlogos.app
         PRODUCT_NAME: "Mt. Logos"
         # Bumped from "1.0" 2026-09-17. Once a version is APPROVED on the App Store,
-        # Apple closes that "pre-release train" — every further upload under the same
+        # Apple closes that "pre-release train" â€” every further upload under the same
         # MARKETING_VERSION is rejected outright (error 90062 "must contain a higher
         # version than that of the previously approved version", plus 90186 "train
         # version '1.0' is closed for new build submissions"), no matter what the
         # build number is. So this has to move for any new release, not just the
         # build number below.
-        # Bumped from "1.0.1" 2026-09-23 — that version reached "Ready for Distribution"
+        # Bumped from "1.0.1" 2026-09-23 â€” that version reached "Ready for Distribution"
         # (approved), closing its train the same way 1.0 did. See the comment above.
-        # Jumped from "1.0.3" to "4.0.0" then "4.0.2" 2026-10-07 — cosmetic only, per
+        # Jumped from "1.0.3" to "4.0.0" then "4.0.2" 2026-10-07 â€” cosmetic only, per
         # Kanyon: wants the public version number to reflect the real amount of
         # development behind the app (the iOS wrapper is ~1 month old, but the web app
         # it wraps has had far more revisions than that number alone would suggest).
@@ -152,12 +152,12 @@ targets:
         # legitimate future releases without ever forcing an awkward number.
         # 4.0.3 (10), 2026-10-08: fresh release so the listing shows a recent update
         # (Kanyon). No native changes; today's work was all on mtlogos.com.
-        # 4.1.0 (11), 2026-10-08: first REAL native change since Push Notifications —
+        # 4.1.0 (11), 2026-10-08: first REAL native change since Push Notifications â€”
         # content blocking (DnsFilter.swift/NEDNSSettingsManager). Minor version bump,
         # not cosmetic, since this is an actual new capability, not a re-upload.
-        # 4.2.0 (12), 2026-10-11: second real batch of native changes — app blocking
+        # 4.2.0 (12), 2026-10-11: second real batch of native changes â€” app blocking
         # (AppBlocking.swift/FamilyActivityPicker), conditional per-app rules
-        # (MonitorExtension, a second target — see its own comment above), DNS
+        # (MonitorExtension, a second target â€” see its own comment above), DNS
         # disable error-message fix. This number had sat at 4.1.0 (11) since 10-08
         # with none of today's changes reflected in it, which was ALSO why every
         # CI build today failed at Upload to TestFlight even before the provisioning
@@ -166,7 +166,7 @@ targets:
         # Apple rejects re-uploading the same (version, build) pair. Bump this every
         # time a new build is pushed to main; reset to "1" alongside a new
         # MARKETING_VERSION if you prefer, but never reuse a pair.
-        # 13, 2026-10-11: runs #46 and #47 both uploaded as build 12 — this number
+        # 13, 2026-10-11: runs #46 and #47 both uploaded as build 12 â€” this number
         # was never bumped between those two pushes, only Swift source changed. The
         # "Upload to TestFlight" step succeeding in CI only means altool's transfer
         # succeeded; Apple's own post-upload processing can still silently reject a
@@ -174,41 +174,41 @@ targets:
         # actually show up usable in TestFlight. This build (13) is the first clean,
         # unambiguous one since the App Store toggle/clock-tamper code landed.
         # 4.2.1 (22), 2026-10-20: Universal Links fix (see the associated-domains
-        # entitlement comment above) — a real native capability change, not cosmetic.
+        # entitlement comment above) â€” a real native capability change, not cosmetic.
         # 4.3.1 (23), 2026-10-21: Apple In-App Purchase (IAPManager.swift + the "iap"
-        # WKScriptMessageHandler bridge in WebView.swift) — the fix for Apple's 3.1.1
+        # WKScriptMessageHandler bridge in WebView.swift) â€” the fix for Apple's 3.1.1
         # rejection on submission d8a76719 ("Version reviewed: 4.3.0 (21)": that pair
-        # was never produced by a commit in THIS repo's own history — the last one
-        # pushed before this was 4.2.1 (22) — so it must have come from a submission
+        # was never produced by a commit in THIS repo's own history â€” the last one
+        # pushed before this was 4.2.1 (22) â€” so it must have come from a submission
         # made outside this pipeline; picking 4.3.1/23, higher than BOTH numbers in
         # that mismatched pair and the last real commit here, sidesteps Apple's
         # strict-increase rule regardless of which train is actually live on their
-        # side). No new entitlement needed — unlike Push/Associated Domains/Family
+        # side). No new entitlement needed â€” unlike Push/Associated Domains/Family
         # Controls, in-app purchase capability doesn't require one; StoreKit works
         # off the Product IDs created directly in App Store Connect.
-        # 4.3.2 (24), 2026-10-22: real live bug report the same day 4.3.1 shipped —
+        # 4.3.2 (24), 2026-10-22: real live bug report the same day 4.3.1 shipped â€”
         # "the buttons keep freezing and i have to close the app and reopen", all
         # buttons, no clear trigger. Root cause: the "iap" bridge's three Task{}
-        # closures in WebView.swift ran evaluateJavaScript() off the main actor —
+        # closures in WebView.swift ran evaluateJavaScript() off the main actor â€”
         # see that file's own comment on the fix for the full mechanism. Since this
         # whole app is ONE shared WKWebView (every tab, not just /pay), a single bad
         # off-main hop there could plausibly wedge the webview for the entire app,
         # not just the purchase screen. NOT DEVICE-VERIFIED as the confirmed cause.
-        # 4.4.0 (25), 2026-10-29: second unlock condition — location — added on top of
+        # 4.4.0 (25), 2026-10-29: second unlock condition â€” location â€” added on top of
         # the existing partner approval, per Kanyon ("I want to add two conditions to
         # unlock. Including location"), covering both the DNS adult-content filter and
         # App Blocking (they already shared one approval gate). New CoreLocation
         # bridge ("blockLocation", BlockLocation.swift), new NSLocationWhenInUseUsage-
-        # Description key above — "When In Use" only, checked on demand, never
+        # Description key above â€” "When In Use" only, checked on demand, never
         # continuous background tracking.
         # 4.4.1 (26), 2026-10-30: deletion blocking. Kanyon, right after 4.4.0 shipped:
         # "have you also added the toggle that makes it so the user cannot delete the
-        # mt logos app to bypass the blockers?" It hadn't been — new ManagedSettings
+        # mt logos app to bypass the blockers?" It hadn't been â€” new ManagedSettings
         # Application.denyAppRemoval toggle in AppBlocking.swift, off by default,
         # device-wide (no per-app API from Apple), gated the same asymmetric way as
         # everything else: free to turn on, needs partner approval + location to turn
         # off. No new entitlement, no new Info.plist key.
-        # 4.5.0 (27), 2026-10-30: blocking/app blocking rebuild in one batch — deletion
+        # 4.5.0 (27), 2026-10-30: blocking/app blocking rebuild in one batch â€” deletion
         # block moved from App Blocking into the Blocking card; tighten-any-time/
         # loosen-needs-partner now enforced natively for the picker (removing a blocked
         # app) and per-app rules (AppBlockingRules.swift's appBlockRuleIsTighterOrEqual,
@@ -219,23 +219,23 @@ targets:
         # screen recording (not something any regular App Store app can do). No new
         # entitlement, no new Info.plist key.
         # 4.5.0 (29), 2026-11-16: three real gaps closed in one batch, same 4.5.0 train
-        # (28 is still the one actually in front of Apple review as of this commit —
+        # (28 is still the one actually in front of Apple review as of this commit â€”
         # bump to 29 only once ready to actually supersede it in the queue). (1) New
-        # ShieldConfig extension target — a real on-screen shield (black background,
+        # ShieldConfig extension target â€” a real on-screen shield (black background,
         # Mt. Logos logo) for a blocked app/category/web domain; previously iOS's own
         # unbranded default shield was all anyone ever saw, regardless of anything
         # AppBlocking.swift already enforced. (2) AppBlocking.ensureAuthorized() is no
         # longer private and gets its own "connectScreenTime"/"screenTimeStatus" bridge
-        # cases (WebView.swift) — real report: someone who'd only ever used DNS content
+        # cases (WebView.swift) â€” real report: someone who'd only ever used DNS content
         # blocking (a wholly separate mechanism) had never been through the Family
         # Controls prompt at all, since it previously only fired as a side effect of
         # opening the app-picker, and Mt. Logos never showed up in iOS's own Settings ->
         # Screen Time -> "Apps With Screen Time Access" list as a result. (3) New
-        # "openSystemSettings" bridge case (UIApplication.openSettingsURLString) — one
+        # "openSystemSettings" bridge case (UIApplication.openSettingsURLString) â€” one
         # tap closer to iOS's own Settings app; there's no public, App-Review-safe deep
         # link straight to the Screen Time screen itself. (4) rule_loosened/apps_removed
         # change-log entries now carry the real before/after numbers (describeRuleLoosening()
-        # in AppBlockingRules.swift) instead of always being empty strings — the app's
+        # in AppBlockingRules.swift) instead of always being empty strings â€” the app's
         # NAME still can never be included, Apple-opaque ApplicationToken, no new
         # entitlement needed for any of this batch beyond ShieldConfig's own
         # family-controls declaration above, which it needs for the same reason
@@ -243,26 +243,26 @@ targets:
         # 4.5.0 (30), 2026-11-17: ShieldConfig pulled from this build (see the
         # dependencies comment above) so the DnsFilter.swift token fix, the
         # Push.swift badge-clear fix, and today's Connect Screen Time race fix
-        # (WebView.swift/mtλapp.html) can actually ship while Apple's Family
+        # (WebView.swift/mtÎ»app.html) can actually ship while Apple's Family
         # Controls Distribution approval for com.mtlogos.app.shieldconfig is
         # pending. No Swift change in this bump beyond what 29 already had;
         # pulling a target changes what's in the .ipa, so this can't reuse 29's
         # already-attempted (version, build) pair even though that attempt
         # never got far enough to actually upload.
-        # 4.5.1 (31), 2026-11-17: real upload error, not a provisioning one —
+        # 4.5.1 (31), 2026-11-17: real upload error, not a provisioning one â€”
         # altool 90186/90062: "4.5.0 is closed for new build submissions,"
         # "must contain a higher version than the previously approved version
         # [4.5.0]." Build 28 (see the 4.5.0 (29) comment above, "28 is still
         # the one actually in front of Apple review") got APPROVED on Apple's
-        # side at some point since, closing that whole train — bumping only
+        # side at some point since, closing that whole train â€” bumping only
         # CURRENT_PROJECT_VERSION (29->30) was never going to clear this, since
         # the block is on MARKETING_VERSION itself, not the build number. Every
         # Swift/web fix from builds 29/30 (none of which ever got far enough to
-        # upload) rides along in this one. Submitted to Apple review same day —
+        # upload) rides along in this one. Submitted to Apple review same day â€”
         # left untouched here; this version bump is separate, below.
         # 4.5.2 (32), 2026-11-17: ShieldConfig re-added (see dependencies
         # comment above) now that Apple's approved the Family Controls
-        # Distribution entitlement. Can't reuse 4.5.1 (31)'s pair — that one is
+        # Distribution entitlement. Can't reuse 4.5.1 (31)'s pair â€” that one is
         # already uploaded and sitting in Apple review with a DIFFERENT binary
         # (no Shield extension); this is a genuinely different .ipa.
         # Build 33, 2026-11-18: same 4.5.2 binary intent as build 32, but with two
@@ -307,7 +307,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.2"
-        CURRENT_PROJECT_VERSION: "64"
+        CURRENT_PROJECT_VERSION: "65"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"          # iPhone only
         DEVELOPMENT_TEAM: QKPAT27SX9          # Mt. Logos, LLC
@@ -321,7 +321,7 @@ targets:
         # for a Development profile requiring registered test devices, even for
         # an archive build, and errors if CODE_SIGN_IDENTITY is set alongside
         # it). Manual + an explicit Distribution identity removes that guesswork
-        # entirely — `-allowProvisioningUpdates` on the xcodebuild command still
+        # entirely â€” `-allowProvisioningUpdates` on the xcodebuild command still
         # auto-creates/downloads the matching profile via the API key, it just no
         # longer has to GUESS which kind to make.
         CODE_SIGN_STYLE: Manual
@@ -333,12 +333,12 @@ targets:
     dependencies:
       - target: MonitorExtension
         embed: true
-      # ShieldConfig re-added (2026-11-17) — Apple approved the Family Controls
+      # ShieldConfig re-added (2026-11-17) â€” Apple approved the Family Controls
       # (Distribution) entitlement request (submitted earlier today, Request ID
       # 838MQBB8HZ) within minutes, far faster than the weeks-to-months other
       # developers reported. Was pulled from the build for a few hours (see git
       # history on this line) purely because "Export .ipa" failed without this
-      # entitlement — same black-screen-with-logo shield code, untouched the
+      # entitlement â€” same black-screen-with-logo shield code, untouched the
       # whole time. If the provisioning profile ("Mt Logos Shield Extension")
       # was created BEFORE this approval landed, -allowProvisioningUpdates may
       # not pick up the newly-available capability automatically; the fallback,
@@ -351,11 +351,11 @@ targets:
       - target: KIWidget
         embed: true
 
-  # Conditional app-blocking rules (2026-10-11) — Kanyon wants, per app: a default of
+  # Conditional app-blocking rules (2026-10-11) â€” Kanyon wants, per app: a default of
   # fully blocked, then progressively deeper opt-in tiers (unlock windows -> daily/
   # weekly time budget -> minimum time between opens -> max session length). Apple's
   # DeviceActivityMonitor is the ONLY mechanism that can enforce a schedule or a time
-  # budget without the main app running — it's a separate, small binary (an app
+  # budget without the main app running â€” it's a separate, small binary (an app
   # extension) that Apple's system itself launches on a schedule or when a tracked
   # threshold is crossed, completely independent of whether MtLogos.app is open. See
   # Sources/Extension/MonitorExtension.swift for the actual enforcement logic and
@@ -367,12 +367,12 @@ targets:
     deploymentTarget: "16.0"
     sources:
       - path: Sources/Extension
-      # The rule model is shared, not duplicated — same file compiled into both targets.
+      # The rule model is shared, not duplicated â€” same file compiled into both targets.
       - path: Sources/AppBlockingRules.swift
       - path: Sources/KnownSites.swift
       # This extension is its OWN separate bundle, and uses the same UserDefaults/
       # systemUptime APIs via the shared AppBlockingRules.swift above (ClockIntegrityGuard
-      # runs inside MonitorExtension.swift too) — Apple requires each bundle that
+      # runs inside MonitorExtension.swift too) â€” Apple requires each bundle that
       # accesses a required-reason API to carry its own privacy manifest, not just the
       # main app's. Same file, included in both targets' sources on purpose.
       - path: Sources/PrivacyInfo.xcprivacy
@@ -387,7 +387,7 @@ targets:
       path: Generated/MonitorExtension.entitlements
       properties:
         # An extension enforcing Family Controls restrictions needs this entitlement
-        # too, same as the main app — confirmed via Apple's DeviceActivityMonitor docs.
+        # too, same as the main app â€” confirmed via Apple's DeviceActivityMonitor docs.
         com.apple.developer.family-controls: true
         com.apple.security.application-groups:
           - group.com.mtlogos.app
@@ -395,10 +395,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mtlogos.app.monitor
         PRODUCT_NAME: "MtLogos Monitor"
-        # Must match the main MtLogos target's version exactly — Apple validates an
+        # Must match the main MtLogos target's version exactly â€” Apple validates an
         # embedded extension's version against its host app at upload time. This
         # had drifted to 4.5.0 (30) while the main target moved through 4.5.1
-        # (31) — caught 2026-11-17 while re-adding ShieldConfig, before it could
+        # (31) â€” caught 2026-11-17 while re-adding ShieldConfig, before it could
         # cause its own upload failure.
         # Build 33, 2026-11-18: same 4.5.2 binary intent as build 32, but with two
         # real fixes that landed AFTER 32 already uploaded (the Screen Time connect
@@ -442,7 +442,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.2"
-        CURRENT_PROJECT_VERSION: "64"
+        CURRENT_PROJECT_VERSION: "65"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -454,9 +454,9 @@ targets:
         # same pattern as the main app's own profile.
         PROVISIONING_PROFILE_SPECIFIER: "Mt Logos Monitor Extension"
 
-  # Shield Configuration Extension (2026-11-16) — draws the actual on-screen shield
+  # Shield Configuration Extension (2026-11-16) â€” draws the actual on-screen shield
   # (black background + Mt. Logos logo, see Sources/ShieldConfig/ShieldConfigurationExtension.swift)
-  # whenever a blocked app/category/web domain is opened. A UI-less "service" extension —
+  # whenever a blocked app/category/web domain is opened. A UI-less "service" extension â€”
   # Apple's ManagedSettingsUI framework calls it and renders the ShieldConfiguration it
   # returns; this target has no app of its own to run.
   ShieldConfig:
@@ -483,7 +483,7 @@ targets:
         PRODUCT_NAME: "MtLogos Shield"
         # Must match the main MtLogos target's version exactly, same rule as MonitorExtension.
         # Had drifted to 4.5.0 (29) from when this target was first added, never
-        # bumped while it sat unembedded — caught 2026-11-17 re-adding it.
+        # bumped while it sat unembedded â€” caught 2026-11-17 re-adding it.
         # Build 33, 2026-11-18: same 4.5.2 binary intent as build 32, but with two
         # real fixes that landed AFTER 32 already uploaded (the Screen Time connect
         # double-tap race, and the iPhone-version-in-Settings feature) -- can't reuse
@@ -526,7 +526,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.2"
-        CURRENT_PROJECT_VERSION: "64"
+        CURRENT_PROJECT_VERSION: "65"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -563,7 +563,7 @@ targets:
         PRODUCT_NAME: "MtLogos Widget"
         # Must match the main target's version exactly (same rule as the other extensions).
         MARKETING_VERSION: "5.0.2"
-        CURRENT_PROJECT_VERSION: "64"
+        CURRENT_PROJECT_VERSION: "65"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
