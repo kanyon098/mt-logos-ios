@@ -121,6 +121,9 @@ private func locationIsTighterOrEqual(old: AppBlockRule, new: AppBlockRule) -> B
     }
 }
 
+/// Weekly total of a time budget, so Day and Week budgets can be compared (2026-12-05).
+func budgetWeeklyMinutes(_ minutes: Int, _ period: BudgetPeriod) -> Int { period == .day ? minutes * 7 : minutes }
+
 func appBlockRuleIsTighterOrEqual(from old: AppBlockRule, to new: AppBlockRule) -> Bool {
     // 2026-11-29: turning the website part off, or switching it to a different site, is a loosening.
     if old.websiteOn && (!new.websiteOn || old.siteId != new.siteId) { return false }
@@ -134,7 +137,10 @@ func appBlockRuleIsTighterOrEqual(from old: AppBlockRule, to new: AppBlockRule) 
     // Budget (tier 2): nil = no cap = loosest; a smaller cap is tighter.
     switch (old.budgetMinutes, new.budgetMinutes) {
     case (.some, nil): return false
-    case (.some(let o), .some(let n)): if n > o { return false }
+    // 2026-12-05, Kanyon: compare the real effect across periods (weekly totals): 60/day = 420/week, so Week to Day
+    // with the same minutes is a loosening; Day to Week is stricter.
+    case (.some(let o), .some(let n)):
+        if budgetWeeklyMinutes(n, new.budgetPeriod) > budgetWeeklyMinutes(o, old.budgetPeriod) { return false }
     default: break
     }
     // Cooldown (tier 3): nil = no required gap = loosest; a LARGER cooldown is tighter.
@@ -168,7 +174,8 @@ func describeRuleLoosening(from old: AppBlockRule, to new: AppBlockRule) -> Stri
     }
     switch (old.budgetMinutes, new.budgetMinutes) {
     case (.some(let o), nil): parts.append("removed the \(o)min daily limit")
-    case (.some(let o), .some(let n)) where n > o: parts.append("daily limit \(o) to \(n) min")
+    case (.some(let o), .some(let n)) where budgetWeeklyMinutes(n, new.budgetPeriod) > budgetWeeklyMinutes(o, old.budgetPeriod):
+        parts.append("time limit \(o) min a \(old.budgetPeriod == .day ? "day" : "week") to \(n) min a \(new.budgetPeriod == .day ? "day" : "week")")
     default: break
     }
     switch (old.cooldownMinutes, new.cooldownMinutes) {
