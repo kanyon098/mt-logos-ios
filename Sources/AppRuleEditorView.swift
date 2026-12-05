@@ -110,6 +110,14 @@ struct AppRuleEditView: View {
     @State private var showSaveConfirm = false
     @State private var showTighten = false
     @State private var tightenPending: AppBlockRule? = nil
+    @State private var tightenTitle = "Lock this in?"
+    // 2026-12-05, Kanyon: with layer locking on, turning on a number limit used to lock the default (60 / 15 / 10)
+    // before the person could choose. Now the toggle opens a draft value first; "Lock in" asks to confirm THAT value.
+    @State private var draftBudget: Int? = nil
+    @State private var draftPeriod: BudgetPeriod = .day
+    @State private var draftCooldown: Int? = nil
+    @State private var draftSession: Int? = nil
+    private var pickFirst: Bool { layerLocking && !isPending }
 
     /// 2026-12-02: plain "why is this app blocked right now" line (nil for an app that is not blocked yet).
     let reasonText: (() -> String)?
@@ -138,6 +146,26 @@ struct AppRuleEditView: View {
             if !isPending, let reasonText {
                 Section(footer: Text(DecisionLog.lines.last.map { "Last check: " + $0 } ?? "")) {
                     Text(reasonText()).font(.subheadline.weight(.semibold))
+                }
+            }
+            // 2026-11-29: the website follows the app. Same schedule, limits and location rule; turning it off is a loosening.
+            // 2026-12-05, Kanyon: this card is the first toggle on the screen (moved up from below the location rule).
+            Section(footer: Text(websiteFooter)) {
+                NavigationLink(destination: KnownSitePicker(selected: Binding(
+                    get: { rule.siteId },
+                    set: { id in rule.siteId = id; rule.alsoWebsite = (id != nil) ? true : nil; commit() }
+                ))) {
+                    HStack {
+                        Text("Which site is this?")
+                        Spacer()
+                        Text(KnownSites.site(rule.siteId)?.name ?? "Other / none").foregroundColor(.secondary)
+                    }
+                }
+                if rule.siteId != nil {
+                    Toggle("Also apply to the website", isOn: Binding(
+                        get: { rule.alsoWebsite == true },
+                        set: { on in rule.alsoWebsite = on; commit() }
+                    ))
                 }
             }
             if isPending {
@@ -227,26 +255,6 @@ struct AppRuleEditView: View {
                 }
             }
 
-            // 2026-11-29: the website follows the app. Same schedule, limits and location rule; turning it off is a loosening.
-            Section(footer: Text(websiteFooter)) {
-                NavigationLink(destination: KnownSitePicker(selected: Binding(
-                    get: { rule.siteId },
-                    set: { id in rule.siteId = id; rule.alsoWebsite = (id != nil) ? true : nil; commit() }
-                ))) {
-                    HStack {
-                        Text("Which site is this?")
-                        Spacer()
-                        Text(KnownSites.site(rule.siteId)?.name ?? "Other / none").foregroundColor(.secondary)
-                    }
-                }
-                if rule.siteId != nil {
-                    Toggle("Also apply to the website", isOn: Binding(
-                        get: { rule.alsoWebsite == true },
-                        set: { on in rule.alsoWebsite = on; commit() }
-                    ))
-                }
-            }
-
             if hasWindows {
                 Section("Unlock windows") {
                     ForEach(rule.unlockWindows.indices, id: \.self) { i in
@@ -267,62 +275,103 @@ struct AppRuleEditView: View {
                 Section(footer: Text("Total time this app can be open, within your unlock windows.")) {
                     Toggle("Limit total time", isOn: $hasBudget.animation())
                         .onChange(of: hasBudget) { on in
-                            if on, rule.budgetMinutes == nil { rule.budgetMinutes = 60 }
+                            if on, rule.budgetMinutes == nil {
+                                // Layer locking: pick the amount first (60 is only a suggestion); "Lock in" confirms it.
+                                if pickFirst { draftBudget = 60; draftPeriod = rule.budgetPeriod; return }
+                                rule.budgetMinutes = 60
+                            }
                             // Same cascade-reset fix as hasWindows above.
-                            if !on { rule.budgetMinutes = nil; hasCooldown = false; hasSessionLimit = false }
+                            if !on { draftBudget = nil; draftCooldown = nil; draftSession = nil; rule.budgetMinutes = nil; hasCooldown = false; hasSessionLimit = false }
                             commit()
                         }
                 }
 
                 if hasBudget {
                     Section("Time budget") {
-                        Stepper("\(rule.budgetMinutes ?? 60) minutes", value: Binding(
-                            get: { rule.budgetMinutes ?? 60 },
-                            set: { rule.budgetMinutes = $0; commit() }
+                        Stepper("\(pickFirst ? (draftBudget ?? rule.budgetMinutes ?? 60) : (rule.budgetMinutes ?? 60)) minutes", value: Binding(
+                            get: { pickFirst ? (draftBudget ?? rule.budgetMinutes ?? 60) : (rule.budgetMinutes ?? 60) },
+                            set: { v in
+                                if pickFirst { if draftBudget == nil { draftPeriod = rule.budgetPeriod }; draftBudget = v }
+                                else { rule.budgetMinutes = v; commit() }
+                            }
                         ), in: 5...600, step: 5)
                         Picker("Per", selection: Binding(
-                            get: { rule.budgetPeriod },
-                            set: { rule.budgetPeriod = $0; commit() }
+                            get: { pickFirst && draftBudget != nil ? draftPeriod : rule.budgetPeriod },
+                            set: { p in
+                                if pickFirst { if draftBudget == nil { draftBudget = rule.budgetMinutes ?? 60 }; draftPeriod = p }
+                                else { rule.budgetPeriod = p; commit() }
+                            }
                         )) {
                             Text("Day").tag(BudgetPeriod.day)
                             Text("Week").tag(BudgetPeriod.week)
                         }.pickerStyle(.segmented)
+                        if pickFirst, let d = draftBudget, d != rule.budgetMinutes || draftPeriod != rule.budgetPeriod {
+                            Button("Lock in \(d) minutes a \(draftPeriod == .day ? "day" : "week")") {
+                                var r = rule; r.budgetMinutes = d; r.budgetPeriod = draftPeriod
+                                lockIn(r, title: "Lock in \(d) minutes a \(draftPeriod == .day ? "day" : "week")?")
+                            }
+                            Button("Cancel", role: .cancel) { cancelDraft { draftBudget = nil; if rule.budgetMinutes == nil { hasBudget = false } } }
+                        }
                     }
 
+                    if rule.budgetMinutes != nil {
                     Section(footer: Text("How long to wait after closing it before it can be opened again.")) {
                         Toggle("Require a gap between opens", isOn: $hasCooldown.animation())
                             .onChange(of: hasCooldown) { on in
-                                if on, rule.cooldownMinutes == nil { rule.cooldownMinutes = 15 }
-                                if !on { rule.cooldownMinutes = nil; hasSessionLimit = false }
+                                if on, rule.cooldownMinutes == nil {
+                                    if pickFirst { draftCooldown = 15; return }
+                                    rule.cooldownMinutes = 15
+                                }
+                                if !on { draftCooldown = nil; draftSession = nil; rule.cooldownMinutes = nil; hasSessionLimit = false }
                                 commit()
                             }
                     }
 
                     if hasCooldown {
                         Section("Cooldown") {
-                            Stepper("\(rule.cooldownMinutes ?? 15) minutes between opens", value: Binding(
-                                get: { rule.cooldownMinutes ?? 15 },
-                                set: { rule.cooldownMinutes = $0; commit() }
+                            Stepper("\(pickFirst ? (draftCooldown ?? rule.cooldownMinutes ?? 15) : (rule.cooldownMinutes ?? 15)) minutes between opens", value: Binding(
+                                get: { pickFirst ? (draftCooldown ?? rule.cooldownMinutes ?? 15) : (rule.cooldownMinutes ?? 15) },
+                                set: { v in if pickFirst { draftCooldown = v } else { rule.cooldownMinutes = v; commit() } }
                             ), in: 1...240, step: 1)
+                            if pickFirst, let d = draftCooldown, d != rule.cooldownMinutes {
+                                Button("Lock in \(d) minutes between opens") {
+                                    var r = rule; r.cooldownMinutes = d
+                                    lockIn(r, title: "Lock in \(d) minutes between opens?")
+                                }
+                                Button("Cancel", role: .cancel) { cancelDraft { draftCooldown = nil; if rule.cooldownMinutes == nil { hasCooldown = false } } }
+                            }
                         }
 
-                        Section(footer: Text("Locks the app automatically after this many minutes in one sitting - breaks up long scrolling sessions.")) {
+                        if rule.cooldownMinutes != nil {
+                        Section(footer: Text("Locks the app automatically after this many minutes in one sitting, to break up long scrolling sessions.")) {
                             Toggle("Limit session length", isOn: $hasSessionLimit.animation())
                                 .onChange(of: hasSessionLimit) { on in
-                                    if on, rule.sessionLimitMinutes == nil { rule.sessionLimitMinutes = 10 }
-                                    if !on { rule.sessionLimitMinutes = nil }
+                                    if on, rule.sessionLimitMinutes == nil {
+                                        if pickFirst { draftSession = 10; return }
+                                        rule.sessionLimitMinutes = 10
+                                    }
+                                    if !on { draftSession = nil; rule.sessionLimitMinutes = nil }
                                     commit()
                                 }
                         }
 
                         if hasSessionLimit {
                             Section("Session limit") {
-                                Stepper("\(rule.sessionLimitMinutes ?? 10) minutes per sitting", value: Binding(
-                                    get: { rule.sessionLimitMinutes ?? 10 },
-                                    set: { rule.sessionLimitMinutes = $0; commit() }
+                                Stepper("\(pickFirst ? (draftSession ?? rule.sessionLimitMinutes ?? 10) : (rule.sessionLimitMinutes ?? 10)) minutes per sitting", value: Binding(
+                                    get: { pickFirst ? (draftSession ?? rule.sessionLimitMinutes ?? 10) : (rule.sessionLimitMinutes ?? 10) },
+                                    set: { v in if pickFirst { draftSession = v } else { rule.sessionLimitMinutes = v; commit() } }
                                 ), in: 1...120, step: 1)
+                                if pickFirst, let d = draftSession, d != rule.sessionLimitMinutes {
+                                    Button("Lock in \(d) minutes per sitting") {
+                                        var r = rule; r.sessionLimitMinutes = d
+                                        lockIn(r, title: "Lock in \(d) minutes per sitting?")
+                                    }
+                                    Button("Cancel", role: .cancel) { cancelDraft { draftSession = nil; if rule.sessionLimitMinutes == nil { hasSessionLimit = false } } }
+                                }
                             }
                         }
+                        }
+                    }
                     }
                 }
             }
@@ -335,9 +384,10 @@ struct AppRuleEditView: View {
         } message: {
             Text("Layer locking is on. Once you save this, you will not be able to loosen it without your partner's approval, or during your Scheduled unlock.")
         }
-        .alert("Lock this in?", isPresented: $showTighten) {
-            Button("Cancel", role: .cancel) { tightenPending = nil }
+        .alert(tightenTitle, isPresented: $showTighten) {
+            Button("Cancel", role: .cancel) { tightenPending = nil; tightenTitle = "Lock this in?" }
             Button("Confirm") {
+                tightenTitle = "Lock this in?"
                 if let r = tightenPending {
                     rule = r
                     lastGoodRule = r
@@ -350,6 +400,21 @@ struct AppRuleEditView: View {
         } message: {
             Text("Layer locking is on. Once you make this rule stricter, you will not be able to loosen it again without your partner's approval, or during your Scheduled unlock.")
         }
+    }
+
+    /// 2026-12-05: applies a value picked in a draft (layer locking on). commit() decides as before: stricter asks
+    /// "Lock in ...?", looser is refused unless canEdit. No change to the locking rules themselves.
+    private func lockIn(_ r: AppBlockRule, title: String) {
+        draftBudget = nil; draftCooldown = nil; draftSession = nil
+        tightenTitle = title
+        rule = r
+        commit()
+        if !showTighten { tightenTitle = "Lock this in?" }
+    }
+
+    private func cancelDraft(_ reset: () -> Void) {
+        reset()
+        warning = nil
     }
 
     private func savePending() {
