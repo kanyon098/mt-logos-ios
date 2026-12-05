@@ -472,6 +472,9 @@ final class AppBlocking {
             guard let sid = cookies.first(where: { $0.name == "sid" && $0.domain.contains("mtlogos.com") }) else { return }
             var req = URLRequest(url: url)
             req.setValue("sid=\(sid.value)", forHTTPHeaderField: "Cookie")
+            // 2026-12-05: while layer locking is on the screen gets only a count; this device sync still needs the
+            // domains to block them, so it asks with this header. The list is never shown in the app.
+            req.setValue("sites-sync", forHTTPHeaderField: "x-switchback-device")
             guard let (data, resp) = try? await URLSession.shared.data(for: req),
                   (resp as? HTTPURLResponse)?.statusCode == 200,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
