@@ -54,6 +54,9 @@ targets:
         # needs this key on the HOST app or it silently fails, regardless of which
         # in-page feature triggers it.
         NSCameraUsageDescription: "Switchback uses your camera to scan QR codes and take meal or gym photos within the app."
+        # 2026-12-05 Skopo voice bubble (SpeechBridge.swift): asked only the first time you tap Skopo to talk.
+        NSMicrophoneUsageDescription: "Switchback uses the microphone only while Skopo's voice bubble is open, so you can tell Skopo what to log."
+        NSSpeechRecognitionUsageDescription: "Switchback turns what you say to Skopo into text, on your iPhone when it can, so Skopo can log it for you."
         # Second blocking-unlock condition (2026-10-29) — BlockLocation.swift. Checked
         # on demand only (one fix at a time, right when something tries to unlock), so
         # "When In Use" is enough; no NSLocationAlwaysAndWhenInUseUsageDescription key,

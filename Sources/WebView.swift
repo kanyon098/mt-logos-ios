@@ -161,6 +161,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         webView.configuration.userContentController.add(self, name: "blockLocation")
         // Bridge feeding the home-screen key indicator widget — see WidgetBridge.swift.
         webView.configuration.userContentController.add(self, name: "widgetData")
+        // Skopo voice bubble (2026-12-05): native speech-to-text — see SpeechBridge.swift.
+        webView.configuration.userContentController.add(self, name: "speech")
         // A shield picked in an earlier session should still be in force on this one —
         // DnsFilter has no equivalent because NEDNSSettingsManager's setting already
         // persists itself at the OS level; ManagedSettingsStore does too, but applying it
@@ -256,6 +258,10 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         }
         if message.name == "widgetData" {
             WidgetBridge.store(message.body)
+            return
+        }
+        if message.name == "speech" {
+            SpeechBridge.shared.handle((message.body as? String) ?? "cancel")
             return
         }
         if message.name == "apnsRegister" {
