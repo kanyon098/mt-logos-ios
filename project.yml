@@ -315,7 +315,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.4"
-        CURRENT_PROJECT_VERSION: "72"
+        CURRENT_PROJECT_VERSION: "73"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"          # iPhone only
         DEVELOPMENT_TEAM: QKPAT27SX9          # Mt. Logos, LLC
@@ -450,7 +450,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.4"
-        CURRENT_PROJECT_VERSION: "72"
+        CURRENT_PROJECT_VERSION: "73"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -534,7 +534,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.4"
-        CURRENT_PROJECT_VERSION: "72"
+        CURRENT_PROJECT_VERSION: "73"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -571,7 +571,7 @@ targets:
         PRODUCT_NAME: "MtLogos Widget"
         # Must match the main target's version exactly (same rule as the other extensions).
         MARKETING_VERSION: "5.0.4"
-        CURRENT_PROJECT_VERSION: "72"
+        CURRENT_PROJECT_VERSION: "73"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
