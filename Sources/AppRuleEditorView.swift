@@ -70,6 +70,7 @@ struct AppRuleListView: View {
     private func summary(for rule: AppBlockRule, token: ApplicationToken? = nil) -> String {
         if let token, stillPending.contains(token) { return "Not blocked yet" }
         if rule.isFullyBlocked { return "Blocked" }
+        if rule.location == nil && rule.unlockWindows.isEmpty { return "Rules off" }
         if rule.location != nil { return rule.unlockWindows.isEmpty ? "Location only" : "Scheduled + location" }
         if rule.sessionLimitMinutes != nil { return "Scheduled, limited" }
         if rule.cooldownMinutes != nil { return "Scheduled, cooldown" }
@@ -91,7 +92,6 @@ struct AppRuleEditView: View {
     let onConfirm: (AppBlockRule) -> Void
     let onChange: (AppBlockRule) -> Void
     @State private var isPending: Bool
-    @State private var fullBlock: Bool = false
 
     /// The last rule that was actually either tighter-or-equal, or explicitly allowed
     /// because canEdit was true at the time - what an invalid (loosening, !canEdit)
@@ -124,13 +124,18 @@ struct AppRuleEditView: View {
 
     init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, reasonText: (() -> String)? = nil, onConfirm: @escaping (AppBlockRule) -> Void = { _ in }, onChange: @escaping (AppBlockRule) -> Void) {
         self.reasonText = reasonText
-        _rule = State(initialValue: rule)
+        // 2026-12-06: a brand-new (pending) app starts with NOTHING chosen: Full block is off until he turns it on, so Save
+        // stays disabled until he picks Full block, times or a place.
+        // An older saved rule (no switch stored yet) becomes explicit here with the same meaning it always had.
+        var start = rule
+        if isPending { start.fullBlockFlag = false } else if start.fullBlockFlag == nil { start.fullBlockFlag = start.isFullyBlocked }
+        _rule = State(initialValue: start)
         self.canEdit = canEdit
         self.layerLocking = layerLocking
         _isPending = State(initialValue: isPending)
         self.onConfirm = onConfirm
         self.onChange = onChange
-        _lastGoodRule = State(initialValue: rule)
+        _lastGoodRule = State(initialValue: start)
         _hasWindows = State(initialValue: !rule.unlockWindows.isEmpty)
         _hasBudget = State(initialValue: rule.budgetMinutes != nil)
         _hasCooldown = State(initialValue: rule.cooldownMinutes != nil)
@@ -168,26 +173,27 @@ struct AppRuleEditView: View {
                     ))
                 }
             }
+            // 2026-12-06, Kanyon: Full block is its own switch for every app. Order of checks (first match blocks): clock changed,
+            // Full block, unlock times (if on), place (if on), time limit. A switch that is OFF never blocks anything.
+            Section(footer: Text("On: this app is blocked all day, every day, and the settings below are ignored. Off: the times and place below decide, and any you leave off do not block.")) {
+                Toggle("Full block", isOn: Binding(
+                    get: { rule.isFullyBlocked },
+                    set: { on in rule.fullBlockFlag = on; commit() }
+                ))
+            }
             if isPending {
-                Section(footer: Text("Not blocked yet. Turn on Full block, or set times and limits below, then tap Save. Nothing is restricted until you do.")) {
-                    Toggle("Full block", isOn: $fullBlock.animation())
-                        .onChange(of: fullBlock) { on in
-                            if on {
-                                rule = AppBlockRule()
-                                hasWindows = false; hasBudget = false; hasCooldown = false; hasSessionLimit = false; hasLocation = false
-                            }
-                        }
+                Section(footer: Text("Not blocked yet. Turn on Full block, or set times or a place below, then tap Save. Nothing is restricted until you do.")) {
                     Button("Save") {
                         if layerLocking { showSaveConfirm = true } else { savePending() }
                     }
-                    .disabled(!(fullBlock || hasWindows || rule.location != nil))
+                    .disabled(!(rule.isFullyBlocked || hasWindows || rule.location != nil))
                 }
             }
-            Section(footer: Text("Off: blocked all day, every day (unless a location rule below decides). On: only unlocked during times you set below.")) {
+            Section(footer: Text("On: the app opens only during the times you set below. Off: times do not block it.")) {
                 Toggle("Unlock at specific times", isOn: $hasWindows.animation())
                     .onChange(of: hasWindows) { on in
                         if on, rule.unlockWindows.isEmpty { rule.unlockWindows = [TimeWindow(startMinute: 8*60, endMinute: 20*60)] }
-                        if on { fullBlock = false }
+                        if on { rule.fullBlockFlag = false }   // choosing times means the app is meant to open at them
                         /* 2026-10-12, real bug found in a fresh audit pass: turning a
                            tier off only ever reset the NEXT @State flag, never
                            anything deeper - rule.normalize() (called via commit()
@@ -214,8 +220,7 @@ struct AppRuleEditView: View {
                 Toggle("Location rule", isOn: $hasLocation.animation())
                     .onChange(of: hasLocation) { on in
                         if on {
-                            fullBlock = false
-                            useMyLocation()
+                            useMyLocation()   // Full block is switched off once the pin is really placed (setPin)
                         } else {
                             rule.location = nil
                             distanceText = nil
@@ -246,7 +251,7 @@ struct AppRuleEditView: View {
                             Slider(value: Binding(
                                 get: { loc.radiusMeters },
                                 set: { v in if var l = rule.location { l.radiusMeters = v; rule.location = l } }
-                            ), in: 100...5000, step: 50, onEditingChanged: { editing in if !editing { commit() } })
+                            ), in: LocationRule.minRadiusMeters...5000, step: 5, onEditingChanged: { editing in if !editing { commit() } })
                         }
                         if let distanceText { Text(distanceText).font(.caption).foregroundColor(.secondary) }
                     } else {
@@ -432,7 +437,7 @@ struct AppRuleEditView: View {
     }
 
     private var locationFooter: String {
-        var s = "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: the app opens only when BOTH allow."
+        var s = "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: when both are on, the app opens only when BOTH allow. Off: the place does not block. Smallest circle is about 50 ft; below about 330 ft your phone is checked by GPS when you open Switchback or move near the place, so keep Location on Always."
         if !LocationRuleMonitor.shared.hasAlwaysAccess {
             s += " To work while Switchback is closed, set Location to Always in iPhone Settings > Switchback > Location. Until then the app stays blocked."
         }
@@ -450,6 +455,7 @@ struct AppRuleEditView: View {
         l.lat = c.latitude
         l.lng = c.longitude
         rule.location = l
+        rule.fullBlockFlag = false   // choosing a place means the app is meant to open there
         commit()
         refreshDistance()
     }

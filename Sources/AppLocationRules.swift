@@ -24,6 +24,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     private override init() {
         super.init()
         manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyBest   // 2026-12-06: small zones (50 ft) need a sharp fix
     }
 
     /// True when iOS will deliver region events in the background (Always access).
@@ -81,7 +82,15 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
 
     private func handle(_ region: CLRegion, inside: Bool?) {
         guard let token = token(forRegion: region.identifier) else { return }
-        if let inside { AppBlockingRulesStore.shared.setLocationInside(inside, for: token) }
+        if let inside {
+            // 2026-12-06: a zone smaller than the 100 m wake-up ring is only "near" when the ring says inside: ask the GPS for the
+            // real answer (didUpdateLocations decides). Outside the ring is certain, so that is stored straight away.
+            if inside, AppBlockingRulesStore.shared.rule(for: token).location?.isSmall == true {
+                manager.requestLocation()
+            } else {
+                AppBlockingRulesStore.shared.setLocationInside(inside, for: token)
+            }
+        }
         reconcile(token)
     }
 
@@ -91,7 +100,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         let rule = rulesStore.rule(for: token)
         guard rule.location != nil else { return }
         var apps = store.shield.applications ?? []
-        if rule.locationAllows(inside: rulesStore.locationInside(for: token)) && timeAllowsNow(rule, token) {
+        // 2026-12-06: Full block wins over everything (a place kept under it must not lift the shield).
+        if !rule.isFullyBlocked && rule.locationAllows(inside: rulesStore.locationInside(for: token)) && timeAllowsNow(rule, token) {
             apps.remove(token)
         } else {
             apps.insert(token)
@@ -130,8 +140,19 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         let rulesStore = AppBlockingRulesStore.shared
         var changed = false
         for (token, rule) in rulesStore.loadAll() {
-            guard let l = rule.location, l.allowInside else { continue }
+            guard let l = rule.location else { continue }
             let d = fix.distance(from: CLLocation(latitude: l.lat, longitude: l.lng))
+            // 2026-12-06: a SMALL zone (under 100 m, down to 50 ft) is decided by the fix itself, both ways. Allowed zone: GPS
+            // error counts in the person's favor up to 50 m (same as unlock places); blocked zone: no slack.
+            if l.isSmall {
+                let inside = d <= l.radiusMeters + (l.allowInside ? min(max(fix.horizontalAccuracy, 0), 50) : 0)
+                if rulesStore.locationInside(for: token) != inside {
+                    rulesStore.setLocationInside(inside, for: token)
+                    changed = true
+                }
+                continue
+            }
+            guard l.allowInside else { continue }
             let slack = min(max(fix.horizontalAccuracy, 0), 100) + 25
             if d <= l.radiusMeters + slack, rulesStore.locationInside(for: token) != true {
                 rulesStore.setLocationInside(true, for: token)

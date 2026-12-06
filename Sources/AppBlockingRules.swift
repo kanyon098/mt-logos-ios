@@ -45,8 +45,13 @@ enum BudgetPeriod: String, Codable {
 struct LocationRule: Codable, Hashable {
     var lat: Double
     var lng: Double
-    var radiusMeters: Double      // clamped 100...5000 by the editor
+    var radiusMeters: Double      // 15...5000 by the editor (15 m is about 50 ft)
     var allowInside: Bool
+    /// 2026-12-06, Kanyon: zones down to 50 ft. iOS region monitoring (the background wake-up) is not reliable below about
+    /// 100 m, so the wake-up ring never goes under regionFloorMeters; a zone smaller than that is decided by a fresh GPS fix.
+    static let minRadiusMeters: Double = 15
+    static let regionFloorMeters: Double = 100
+    var isSmall: Bool { radiusMeters < LocationRule.regionFloorMeters }
 }
 
 struct AppBlockRule: Codable, Hashable {
@@ -75,7 +80,11 @@ struct AppBlockRule: Codable, Hashable {
     var alsoWebsite: Bool? = nil
     var websiteOn: Bool { alsoWebsite == true && siteId != nil }
 
-    var isFullyBlocked: Bool { unlockWindows.isEmpty && location == nil }
+    /// 2026-12-06, Kanyon: "a disabled rule must never block". Full block is its own switch. nil = a rule saved before this
+    /// switch existed: it counted as fully blocked when it had no times and no place, so it still does. Once the editor
+    /// saves it, the switch is explicit: turning times and place OFF no longer means "blocked all day"; only Full block does.
+    var fullBlockFlag: Bool? = nil
+    var isFullyBlocked: Bool { fullBlockFlag ?? (unlockWindows.isEmpty && location == nil) }
 
     /// Clears any tier whose prerequisite tier is no longer set — keeps a rule from
     /// ending up with e.g. a session limit but no cooldown, which the UI's progressive
@@ -201,8 +210,8 @@ func describeRuleLoosening(from old: AppBlockRule, to new: AppBlockRule) -> Stri
 func ruleChangeCodes(from old: AppBlockRule, to new: AppBlockRule) -> [String] {
     var codes: [String] = []
     func dir(_ hybrid: AppBlockRule) -> String { appBlockRuleIsTighterOrEqual(from: old, to: hybrid) ? "tighter" : "looser" }
-    if old.unlockWindows != new.unlockWindows {
-        var h = old; h.unlockWindows = new.unlockWindows
+    if old.unlockWindows != new.unlockWindows || old.isFullyBlocked != new.isFullyBlocked {
+        var h = old; h.unlockWindows = new.unlockWindows; h.fullBlockFlag = new.fullBlockFlag
         codes.append("unlock_window." + dir(h))
     }
     if old.budgetMinutes != new.budgetMinutes || old.budgetPeriod != new.budgetPeriod
