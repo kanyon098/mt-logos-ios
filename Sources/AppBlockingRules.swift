@@ -524,10 +524,16 @@ enum WebDomainBlocker {
     /// decides lastApplyOk, so a block that did not stick is reported, never assumed.
     /// 2026-12-04: search loopholes Apple's adult filter does not treat as adult (Yandex and its own names, the same ones on the
     /// Switchback DNS list), blocked by Apple's filter itself so they stay blocked with DNS off and the app closed.
-    static let adultLoopholes: [String] = ["yandex.com", "yandex.ru", "yandex.net", "yandex.kz", "yandex.by", "yandex.com.tr", "ya.ru",
-                                           "yastatic.net", "yastat.net", "yadi.sk", "ya.cc", "turbopages.org", "xn--d1acpjx3f.xn--p1ai"]
-    /// Apple's limit (WebContentSettings.FilterPolicy.auto docs): up to 50 blocked domains at once. Loopholes first, then the person's list.
+    /// 2026-12-07: the built-in list moved to its own file, BypassDomains.swift (search engines with weak SafeSearch, web proxies, cache and
+    /// archive copies, translate and AMP proxies). The person's own sites now come FIRST and the built-ins fill what is left.
+    /// Apple's limit: 50 domains for the filter list. Source: Apple's WebContentSettings.FilterPolicy.all(except:) page says "up to 50 web
+    /// domains"; the .auto page itself could not be fetched when this was written, so the limit is one constant here and the readback in
+    /// apply() decides (lastApplyOk reads false if Apple stored fewer than asked).
     static let appleMax = 50
+    private static let userDroppedKey = "mtlogos.web.userDropped", builtInDroppedKey = "mtlogos.web.builtInDropped"
+    /// How many of the person's own sites did not fit in the 50 (they are NOT blocked), and how many built-ins were left out to make room.
+    static var userSitesDropped: Int { group?.integer(forKey: userDroppedKey) ?? 0 }
+    static var builtInsDropped: Int { group?.integer(forKey: builtInDroppedKey) ?? 0 }
     /// 2026-12-06 (UNCOMPILED, see liam\STRONG-SITE-BLOCKING.md): Apple forum reports say .specific() does NOT apply in Safari on
     /// iOS 26 (it does in other apps' web views), while .auto() does. So when the person has their own blocked sites but Block adult
     /// content is off, the sites are carried by .auto(domains) too. Honest side effect: .auto also switches on Apple's adult filter.
@@ -537,14 +543,21 @@ enum WebDomainBlocker {
     /// Used for the "DNS is off, Screen Time blocking is still active" notice and the partner alert text.
     static var screenTimeWebActive: Bool { (DesiredProtection.adultContent || !CustomSites.hosts.isEmpty) && lastApplyOk }
     static func apply(_ requested: Set<String>, adult: Bool, _ store: ManagedSettingsStore) {
-        var domains = requested
         let carrierAuto = adult || (useAutoCarrierForCustomSites && !requested.isEmpty)   // .auto carries the list
+        // 2026-12-07: the person's own sites have priority. Count them first (cap 50), then add the built-in bypass list (only while
+        // Block adult content is on) into whatever room is left, cut from the bottom. What did not fit is recorded so the page can say so.
+        let own = requested.sorted()
+        let ownKept = Array(own.prefix(appleMax))
+        var domains = Set(ownKept)
+        var builtInLeftOut = 0
         if adult {
-            let rest = requested.subtracting(adultLoopholes).sorted()
-            domains = Set(adultLoopholes + rest.prefix(max(0, appleMax - adultLoopholes.count)))
-        } else if domains.count > appleMax {
-            domains = Set(domains.sorted().prefix(appleMax))
+            let extra = BypassDomains.builtIn.filter { !domains.contains($0) }
+            let kept = extra.prefix(max(0, appleMax - ownKept.count))
+            domains.formUnion(kept)
+            builtInLeftOut = extra.count - kept.count
         }
+        group?.set(own.count - ownKept.count, forKey: userDroppedKey)
+        group?.set(builtInLeftOut, forKey: builtInDroppedKey)
         let wd = Set(domains.map { WebDomain(domain: $0) })
         func matches() -> Bool {
             switch store.webContent.blockedByFilter {

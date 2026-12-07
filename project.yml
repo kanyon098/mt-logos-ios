@@ -378,6 +378,7 @@ targets:
       # The rule model is shared, not duplicated — same file compiled into both targets.
       - path: Sources/AppBlockingRules.swift
       - path: Sources/KnownSites.swift
+      - path: Sources/BypassDomains.swift   # the built-in bypass list is read by WebDomainBlocker, which the extension also compiles
       # This extension is its OWN separate bundle, and uses the same UserDefaults/
       # systemUptime APIs via the shared AppBlockingRules.swift above (ClockIntegrityGuard
       # runs inside MonitorExtension.swift too) — Apple requires each bundle that

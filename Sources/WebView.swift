@@ -315,7 +315,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 AppBlocking.shared.checkDnsGuard {
                     DnsFilter.state { saved, enabled in
                         let paused = DnsGuard.wanted && DnsGuard.applied
-                        AppDelegate.shared?.webView?.evaluateJavaScript("window.__dnsSelectedResult && window.__dnsSelectedResult(\(saved ? "true" : "false"), \(enabled ? "true" : "false"), \(DnsGuard.on ? "true" : "false"), \(paused ? "true" : "false"), \(WebDomainBlocker.screenTimeWebActive ? "true" : "false"), \((saved || (UserDefaults(suiteName: "group.com.mtlogos.app")?.bool(forKey: "mtlogos.dns.wasEnabled") ?? false)) ? "true" : "false"))")   // 2026-12-06 (UNCOMPILED): + Screen Time web block active, + DNS was set up
+                        AppDelegate.shared?.webView?.evaluateJavaScript("window.__dnsSelectedResult && window.__dnsSelectedResult(\(saved ? "true" : "false"), \(enabled ? "true" : "false"), \(DnsGuard.on ? "true" : "false"), \(paused ? "true" : "false"), \(WebDomainBlocker.screenTimeWebActive ? "true" : "false"), \((saved || (UserDefaults(suiteName: "group.com.mtlogos.app")?.bool(forKey: "mtlogos.dns.wasEnabled") ?? false)) ? "true" : "false"), \(WebDomainBlocker.userSitesDropped), \(WebDomainBlocker.builtInsDropped))")   // 2026-12-06 (UNCOMPILED): + Screen Time web block active, + DNS was set up
                     }
                 }
             case "disable":
