@@ -649,15 +649,15 @@ enum ScreenTimeWatch {
     /// Returns true when protection is wanted but Screen Time is not really in effect right now.
     @discardableResult
     static func check(_ store: ManagedSettingsStore = ManagedSettingsStore()) -> Bool {
-        let wanted = DesiredProtection.adultContent || DesiredProtection.deletionBlocked || !AppBlockingRulesStore.shared.loadAll().isEmpty
+        let wanted = DesiredProtection.adultContent || DesiredProtection.deletionBlocked || !AppBlockingRulesStore.shared.loadAll().isEmpty || !CustomSites.hosts.isEmpty   // 2026-12-07: the person's own blocked sites count too
         var bad = false
         if wanted {
             bad = AuthorizationCenter.shared.authorizationStatus != .approved
-            if !bad && DesiredProtection.adultContent && !WebDomainBlocker.lastApplyOk { bad = true }
+            if !bad && (DesiredProtection.adultContent || !CustomSites.hosts.isEmpty) && !WebDomainBlocker.lastApplyOk { bad = true }
             if !bad && DesiredProtection.deletionBlocked && store.application.denyAppRemoval != true { bad = true }
         }
         if bad { if !lost { group?.set(true, forKey: lostKey); group?.set(false, forKey: reportedKey) } }
-        else { group?.set(false, forKey: lostKey); group?.set(false, forKey: reportedKey) }
+        else { group?.set(false, forKey: lostKey); group?.set(false, forKey: reportedKey); group?.set(false, forKey: "mtlogos.st.pingedLost") }
         return bad
     }
 }
@@ -673,13 +673,21 @@ enum PhoneCheckIn {
     static func ping(force: Bool = false) {
         guard let tok = token, tok.count == 32 else { return }
         let last = group?.double(forKey: lastKey) ?? 0
-        if !force, Date().timeIntervalSince1970 - last < 6 * 3600 { return }
+        // 2026-12-07 (UNCOMPILED): when Screen Time access was just revoked, tell the server on THIS ping even if the 6-hour wait has not passed
+        // and even if the app is closed (the monitor extension pings too), so the partner is told without waiting for the next app open. Sent once per
+        // event (st=1 only on the first successful ping after the loss); the server de-duplicates against the app's own report.
+        let lostNow = ScreenTimeWatch.lost
+        let stFlag = lostNow && !(group?.bool(forKey: "mtlogos.st.pingedLost") ?? false)
+        if !force, !stFlag, Date().timeIntervalSince1970 - last < 6 * 3600 { return }
         let protect = DesiredProtection.adultContent || DesiredProtection.deletionBlocked || !AppBlockingRulesStore.shared.loadAll().isEmpty
-        guard let url = URL(string: "https://mtlogos.com/api/blocking/ping/\(tok)?p=\(protect ? 1 : 0)") else { return }
+        guard let url = URL(string: "https://mtlogos.com/api/blocking/ping/\(tok)?p=\(protect ? 1 : 0)\(stFlag ? "&st=1" : "")") else { return }
         var req = URLRequest(url: url, timeoutInterval: 8)
         req.httpMethod = "GET"
         group?.set(Date().timeIntervalSince1970, forKey: lastKey)
-        URLSession.shared.dataTask(with: req).resume()
+        let g = group
+        URLSession.shared.dataTask(with: req) { _, resp, _ in
+            if stFlag, (resp as? HTTPURLResponse)?.statusCode == 200 { g?.set(true, forKey: "mtlogos.st.pingedLost") }
+        }.resume()
     }
 }
 
