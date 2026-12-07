@@ -528,8 +528,17 @@ enum WebDomainBlocker {
                                            "yastatic.net", "yastat.net", "yadi.sk", "ya.cc", "turbopages.org", "xn--d1acpjx3f.xn--p1ai"]
     /// Apple's limit (WebContentSettings.FilterPolicy.auto docs): up to 50 blocked domains at once. Loopholes first, then the person's list.
     static let appleMax = 50
+    /// 2026-12-06 (UNCOMPILED, see liam\STRONG-SITE-BLOCKING.md): Apple forum reports say .specific() does NOT apply in Safari on
+    /// iOS 26 (it does in other apps' web views), while .auto() does. So when the person has their own blocked sites but Block adult
+    /// content is off, the sites are carried by .auto(domains) too. Honest side effect: .auto also switches on Apple's adult filter.
+    /// Set to false to go back to .specific (then Safari may not honor the list, other browsers do).
+    static let useAutoCarrierForCustomSites = true
+    /// True when the Screen Time web block is really in the store (readback) and something is meant to be blocked by it.
+    /// Used for the "DNS is off, Screen Time blocking is still active" notice and the partner alert text.
+    static var screenTimeWebActive: Bool { (DesiredProtection.adultContent || !CustomSites.hosts.isEmpty) && lastApplyOk }
     static func apply(_ requested: Set<String>, adult: Bool, _ store: ManagedSettingsStore) {
         var domains = requested
+        let carrierAuto = adult || (useAutoCarrierForCustomSites && !requested.isEmpty)   // .auto carries the list
         if adult {
             let rest = requested.subtracting(adultLoopholes).sorted()
             domains = Set(adultLoopholes + rest.prefix(max(0, appleMax - adultLoopholes.count)))
@@ -539,14 +548,14 @@ enum WebDomainBlocker {
         let wd = Set(domains.map { WebDomain(domain: $0) })
         func matches() -> Bool {
             switch store.webContent.blockedByFilter {
-            case .auto(let s, _)?: return adult && Set(s.compactMap { $0.domain }) == domains
-            case .specific(let s)?: return !adult && Set(s.compactMap { $0.domain }) == domains
-            case nil: return !adult && domains.isEmpty
+            case .auto(let s, _)?: return carrierAuto && Set(s.compactMap { $0.domain }) == domains
+            case .specific(let s)?: return !carrierAuto && Set(s.compactMap { $0.domain }) == domains
+            case nil: return !carrierAuto && domains.isEmpty
             default: return false
             }
         }
         if !matches() {
-            if adult { store.webContent.blockedByFilter = .auto(wd, except: []) }
+            if carrierAuto { store.webContent.blockedByFilter = .auto(wd, except: []) }
             else { store.webContent.blockedByFilter = domains.isEmpty ? nil : .specific(wd) }
         }
         group?.set(matches(), forKey: okKey)

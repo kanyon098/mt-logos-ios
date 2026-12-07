@@ -346,7 +346,7 @@ final class AppBlocking {
     }
 
     /// POSTs to a fixed server alert path with the web session cookie (no body). True on HTTP 200.
-    private func postWithCookie(_ path: String) async -> Bool {
+    private func postWithCookie(_ path: String, json: String = "{}") async -> Bool {
         guard let url = URL(string: "https://mtlogos.com" + path) else { return false }
         let cookies: [HTTPCookie] = await withCheckedContinuation { c in
             DispatchQueue.main.async { WKWebsiteDataStore.default().httpCookieStore.getAllCookies { c.resume(returning: $0) } }
@@ -356,7 +356,7 @@ final class AppBlocking {
         req.httpMethod = "POST"
         req.setValue("sid=\(sid.value)", forHTTPHeaderField: "Cookie")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data("{}".utf8)
+        req.httpBody = Data(json.utf8)
         guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 else { return false }
         if path.hasSuffix("heartbeat-register"), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tok = obj["token"] as? String { PhoneCheckIn.setToken(tok) }
         return true
@@ -424,7 +424,10 @@ final class AppBlocking {
                 try? await Task.sleep(nanoseconds: 8_000_000_000)
                 DnsFilter.isEnabled { on2 in
                     guard !on2, g?.bool(forKey: "mtlogos.dns.lostReported") != true else { return }
-                    Task { if await self?.postWithCookie("/api/blocking/dns-lost") == true { g?.set(true, forKey: "mtlogos.dns.lostReported") } }
+                    // 2026-12-06 (UNCOMPILED): tell the server whether the Screen Time web block is still in force, so the partner's
+                    // alert can say "DNS is off, Screen Time blocking is still on". Fixed code only, no site names.
+                    let web = WebDomainBlocker.screenTimeWebActive
+                    Task { if await self?.postWithCookie("/api/blocking/dns-lost", json: web ? "{\"web\":1}" : "{}") == true { g?.set(true, forKey: "mtlogos.dns.lostReported") } }
                 }
             }
         }
