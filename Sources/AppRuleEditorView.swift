@@ -118,6 +118,12 @@ struct AppRuleEditView: View {
     @State private var draftCooldown: Int? = nil
     @State private var draftSession: Int? = nil
     private var pickFirst: Bool { layerLocking && !isPending }
+    // 2026-12-08, Kanyon: the same for unlock times and the place. With layer locking on, nothing is applied (so nothing
+    // can be locked) until "Lock in ..." is tapped: before, turning on the place locked wherever the phone was.
+    @State private var draftWindows: [TimeWindow]? = nil
+    @State private var draftLocation: LocationRule? = nil
+    private var shownWindows: [TimeWindow] { draftWindows ?? rule.unlockWindows }
+    private var shownLocation: LocationRule? { draftLocation ?? rule.location }
 
     /// 2026-12-02: plain "why is this app blocked right now" line (nil for an app that is not blocked yet).
     let reasonText: (() -> String)?
@@ -153,8 +159,134 @@ struct AppRuleEditView: View {
                     Text(reasonText()).font(.subheadline.weight(.semibold))
                 }
             }
+            // 2026-12-06, Kanyon: Full block is its own switch for every app. Order of checks (first match blocks): clock changed,
+            // Full block, unlock times (if on), place (if on), time limit. A switch that is OFF never blocks anything.
+            Section(footer: Text("On: this app is blocked all day, every day, and the settings below are ignored. Off: the times and place below decide, and any you leave off do not block.")) {
+                Toggle("Full block", isOn: Binding(
+                    get: { rule.isFullyBlocked },
+                    set: { on in rule.fullBlockFlag = on; commit() }
+                ))
+            }
+            if isPending {
+                Section(footer: Text("Not blocked yet. Turn on Full block, or set times or a place below, then tap Save. Nothing is restricted until you do.")) {
+                    Button("Save") {
+                        if layerLocking { showSaveConfirm = true } else { savePending() }
+                    }
+                    .disabled(!(rule.isFullyBlocked || hasWindows || rule.location != nil))
+                }
+            }
+            // 2026-12-08, Kanyon: the unlock windows belong to this switch, so they sit directly under it.
+            Section(footer: Text("On: the app opens only during the times you set below. Off: times do not block it.")) {
+                Toggle("Unlock at specific times", isOn: $hasWindows.animation())
+                    .onChange(of: hasWindows) { on in
+                        if on {
+                            if pickFirst {
+                                // 8:00 to 20:00 is only a suggestion until "Lock in these times".
+                                if rule.unlockWindows.isEmpty && draftWindows == nil { draftWindows = [TimeWindow(startMinute: 8*60, endMinute: 20*60)] }
+                                return
+                            }
+                            if rule.unlockWindows.isEmpty { rule.unlockWindows = [TimeWindow(startMinute: 8*60, endMinute: 20*60)] }
+                            rule.fullBlockFlag = false   // choosing times means the app is meant to open at them
+                            commit()
+                            return
+                        }
+                        /* 2026-10-12 audit: turning a tier off resets every deeper switch too, not just the next one,
+                           so none can read "on" for a limit that is no longer saved. */
+                        draftWindows = nil; hasBudget = false; hasCooldown = false; hasSessionLimit = false
+                        if pickFirst && rule.unlockWindows.isEmpty { return }
+                        rule.unlockWindows = []
+                        commit()
+                    }
+                if hasWindows {
+                    ForEach(shownWindows.indices, id: \.self) { i in
+                        TimeWindowRow(window: windowBinding(i), onChange: { if !pickFirst { commit() } })
+                    }
+                    .onDelete { idx in
+                        var list = shownWindows
+                        list.remove(atOffsets: idx)
+                        if pickFirst && !list.isEmpty { draftWindows = list; return }
+                        draftWindows = nil
+                        if list.isEmpty { hasBudget = false; hasCooldown = false; hasSessionLimit = false }
+                        if pickFirst && rule.unlockWindows.isEmpty { hasWindows = false; return }
+                        rule.unlockWindows = list
+                        if list.isEmpty { hasWindows = false }   // same cascade as the switch above
+                        commit()
+                    }
+                    Button("+ Add another window") {
+                        let more = TimeWindow(startMinute: 8*60, endMinute: 20*60)
+                        if pickFirst { draftWindows = shownWindows + [more] } else { rule.unlockWindows.append(more); commit() }
+                    }
+                    if pickFirst, let d = draftWindows, d != rule.unlockWindows {
+                        Text("Not saved yet.").font(.caption).foregroundColor(.secondary)
+                        Button("Lock in these times") {
+                            var r = rule; r.unlockWindows = d; r.fullBlockFlag = false
+                            draftWindows = nil
+                            lockIn(r, title: "Lock in unlock times \(Self.windowsText(d))?")
+                        }
+                        Button("Cancel", role: .cancel) { cancelDraft { draftWindows = nil; if rule.unlockWindows.isEmpty { hasWindows = false } } }
+                    }
+                }
+            }
+
+            // 2026-11-26, Kanyon: a map rule per app. COMBINES with the times above as AND: the app opens only when the
+            // time rule allows AND the location rule allows. No times set = no time limit, location alone decides.
+            Section(footer: Text(locationFooter)) {
+                Toggle("Location rule", isOn: $hasLocation.animation())
+                    .onChange(of: hasLocation) { on in
+                        if on {
+                            // A saved pin stays where it is. Otherwise the current spot is offered (setPin keeps it a draft).
+                            if shownLocation == nil { useMyLocation(onlyIfEmpty: true) }
+                        } else {
+                            draftLocation = nil
+                            distanceText = nil
+                            if rule.location != nil { rule.location = nil; commit() }
+                        }
+                    }
+            }
+            if hasLocation {
+                Section("Location") {
+                    Picker("Inside the circle", selection: Binding(
+                        get: { shownLocation?.allowInside ?? true },
+                        set: { v in if var l = shownLocation { l.allowInside = v; if pickFirst { draftLocation = l } else { rule.location = l; commit() } } }
+                    )) {
+                        Text("App allowed").tag(true)
+                        Text("App blocked").tag(false)
+                    }.pickerStyle(.segmented)
+                    RuleMapPicker(
+                        coordinate: shownLocation.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                        radius: shownLocation?.radiusMeters ?? 500,
+                        onPick: { c in setPin(c) }
+                    )
+                    .frame(height: 220)
+                    .listRowInsets(EdgeInsets())
+                    Button("Use my current location") { useMyLocation() }
+                    if let loc = shownLocation {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Radius: \(Self.radiusText(loc.radiusMeters))")
+                            Slider(value: Binding(
+                                get: { loc.radiusMeters },
+                                set: { v in if var l = shownLocation { l.radiusMeters = v; if pickFirst { draftLocation = l } else { rule.location = l } } }
+                            ), in: LocationRule.minRadiusMeters...5000, step: 5, onEditingChanged: { editing in if !editing && !pickFirst { commit() } })
+                        }
+                        if let distanceText { Text(distanceText).font(.caption).foregroundColor(.secondary) }
+                    } else {
+                        Text("Press and hold on the map to drop a pin.").font(.caption).foregroundColor(.secondary)
+                    }
+                    if pickFirst, let d = draftLocation, d != rule.location {
+                        Text("Not saved yet. Press and hold on the map to move the pin.").font(.caption).foregroundColor(.secondary)
+                        Button("Lock in this place") {
+                            var r = rule; r.location = d; r.fullBlockFlag = false
+                            draftLocation = nil
+                            lockIn(r, title: "Lock in: app \(d.allowInside ? "allowed" : "blocked") inside \(Self.radiusText(d.radiusMeters)) of this pin?")
+                        }
+                        Button("Cancel", role: .cancel) { cancelDraft { draftLocation = nil; if rule.location == nil { hasLocation = false } } }
+                    }
+                }
+            }
+
             // 2026-11-29: the website follows the app. Same schedule, limits and location rule; turning it off is a loosening.
-            // 2026-12-05, Kanyon: this card is the first toggle on the screen (moved up from below the location rule).
+            // 2026-12-05, Kanyon: this card was moved to the top.
+            // 2026-12-08, Kanyon: times (with their windows) and the place come first, so it sits below them.
             Section(footer: Text(websiteFooter)) {
                 NavigationLink(destination: KnownSitePicker(selected: Binding(
                     get: { rule.siteId },
@@ -173,110 +305,7 @@ struct AppRuleEditView: View {
                     ))
                 }
             }
-            // 2026-12-06, Kanyon: Full block is its own switch for every app. Order of checks (first match blocks): clock changed,
-            // Full block, unlock times (if on), place (if on), time limit. A switch that is OFF never blocks anything.
-            Section(footer: Text("On: this app is blocked all day, every day, and the settings below are ignored. Off: the times and place below decide, and any you leave off do not block.")) {
-                Toggle("Full block", isOn: Binding(
-                    get: { rule.isFullyBlocked },
-                    set: { on in rule.fullBlockFlag = on; commit() }
-                ))
-            }
-            if isPending {
-                Section(footer: Text("Not blocked yet. Turn on Full block, or set times or a place below, then tap Save. Nothing is restricted until you do.")) {
-                    Button("Save") {
-                        if layerLocking { showSaveConfirm = true } else { savePending() }
-                    }
-                    .disabled(!(rule.isFullyBlocked || hasWindows || rule.location != nil))
-                }
-            }
-            Section(footer: Text("On: the app opens only during the times you set below. Off: times do not block it.")) {
-                Toggle("Unlock at specific times", isOn: $hasWindows.animation())
-                    .onChange(of: hasWindows) { on in
-                        if on, rule.unlockWindows.isEmpty { rule.unlockWindows = [TimeWindow(startMinute: 8*60, endMinute: 20*60)] }
-                        if on { rule.fullBlockFlag = false }   // choosing times means the app is meant to open at them
-                        /* 2026-10-12, real bug found in a fresh audit pass: turning a
-                           tier off only ever reset the NEXT @State flag, never
-                           anything deeper - rule.normalize() (called via commit()
-                           below) correctly cascade-clears the underlying AppBlockRule
-                           struct all the way down, but these UI booleans gating which
-                           sections render didn't follow. Concretely: configure all 4
-                           tiers, turn "Unlock at specific times" off then back on -
-                           hasSessionLimit could still read true from before even
-                           though rule.sessionLimitMinutes is now really nil, so the
-                           toggle renders already "on" with a stale minutes value and
-                           SwiftUI's onChange never fires to fix it (the boolean never
-                           actually changed). The person believes a safeguard is
-                           configured when it silently isn't - the exact failure mode
-                           this whole feature exists to prevent. Now resets every
-                           deeper flag, not just the adjacent one. */
-                        if !on { rule.unlockWindows = []; hasBudget = false; hasCooldown = false; hasSessionLimit = false }
-                        commit()
-                    }
-            }
-
-            // 2026-11-26, Kanyon: a map rule per app. COMBINES with the times above as AND: the app opens only when the
-            // time rule allows AND the location rule allows. No times set = no time limit, location alone decides.
-            Section(footer: Text(locationFooter)) {
-                Toggle("Location rule", isOn: $hasLocation.animation())
-                    .onChange(of: hasLocation) { on in
-                        if on {
-                            useMyLocation()   // Full block is switched off once the pin is really placed (setPin)
-                        } else {
-                            rule.location = nil
-                            distanceText = nil
-                            commit()
-                        }
-                    }
-            }
-            if hasLocation {
-                Section("Location") {
-                    Picker("Inside the circle", selection: Binding(
-                        get: { rule.location?.allowInside ?? true },
-                        set: { v in if var l = rule.location { l.allowInside = v; rule.location = l; commit() } }
-                    )) {
-                        Text("App allowed").tag(true)
-                        Text("App blocked").tag(false)
-                    }.pickerStyle(.segmented)
-                    RuleMapPicker(
-                        coordinate: rule.location.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
-                        radius: rule.location?.radiusMeters ?? 500,
-                        onPick: { c in setPin(c) }
-                    )
-                    .frame(height: 220)
-                    .listRowInsets(EdgeInsets())
-                    Button("Use my current location") { useMyLocation() }
-                    if let loc = rule.location {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Radius: \(Self.radiusText(loc.radiusMeters))")
-                            Slider(value: Binding(
-                                get: { loc.radiusMeters },
-                                set: { v in if var l = rule.location { l.radiusMeters = v; rule.location = l } }
-                            ), in: LocationRule.minRadiusMeters...5000, step: 5, onEditingChanged: { editing in if !editing { commit() } })
-                        }
-                        if let distanceText { Text(distanceText).font(.caption).foregroundColor(.secondary) }
-                    } else {
-                        Text("Press and hold on the map to drop a pin.").font(.caption).foregroundColor(.secondary)
-                    }
-                }
-            }
-
-            if hasWindows {
-                Section("Unlock windows") {
-                    ForEach(rule.unlockWindows.indices, id: \.self) { i in
-                        TimeWindowRow(window: $rule.unlockWindows[i], onChange: commit)
-                    }
-                    .onDelete { idx in
-                        rule.unlockWindows.remove(atOffsets: idx)
-                        // Same cascade-reset fix as the toggle above.
-                        if rule.unlockWindows.isEmpty { hasWindows = false; hasBudget = false; hasCooldown = false; hasSessionLimit = false }
-                        commit()
-                    }
-                    Button("+ Add another window") {
-                        rule.unlockWindows.append(TimeWindow(startMinute: 8*60, endMinute: 20*60))
-                        commit()
-                    }
-                }
-
+            if hasWindows && !rule.unlockWindows.isEmpty {
                 Section(footer: Text("Total time this app can be open, within your unlock windows.")) {
                     Toggle("Limit total time", isOn: $hasBudget.animation())
                         .onChange(of: hasBudget) { on in
@@ -450,26 +479,48 @@ struct AppRuleEditView: View {
         return String(format: "%.1f mi", meters / 1609.34)
     }
 
+    private func windowBinding(_ i: Int) -> Binding<TimeWindow> {
+        Binding(
+            get: { shownWindows.indices.contains(i) ? shownWindows[i] : TimeWindow(startMinute: 8*60, endMinute: 20*60) },
+            set: { w in
+                var list = shownWindows
+                guard list.indices.contains(i) else { return }
+                list[i] = w
+                if pickFirst { draftWindows = list } else { rule.unlockWindows = list }
+            }
+        )
+    }
+
+    private static func windowsText(_ list: [TimeWindow]) -> String {
+        let f = DateFormatter(); f.timeStyle = .short; f.dateStyle = .none
+        let at = { (m: Int) -> String in f.string(from: Calendar.current.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: Date()) ?? Date()) }
+        return list.map { at($0.startMinute) + " to " + at($0.endMinute) }.joined(separator: ", ")
+    }
+
     private func setPin(_ c: CLLocationCoordinate2D) {
-        var l = rule.location ?? LocationRule(lat: c.latitude, lng: c.longitude, radiusMeters: 500, allowInside: true)
+        guard hasLocation else { return }   // switched off while the phone was still finding itself
+        var l = shownLocation ?? LocationRule(lat: c.latitude, lng: c.longitude, radiusMeters: 500, allowInside: true)
         l.lat = c.latitude
         l.lng = c.longitude
+        if pickFirst { draftLocation = l; refreshDistance(); return }
         rule.location = l
         rule.fullBlockFlag = false   // choosing a place means the app is meant to open there
         commit()
         refreshDistance()
     }
 
-    private func useMyLocation() {
+    private func useMyLocation(onlyIfEmpty: Bool = false) {
         Task { @MainActor in
             if let here = await BlockLocation.shared.currentCoordinate() {
+                // A pin chosen while we were waiting wins over the current spot.
+                if onlyIfEmpty && shownLocation != nil { return }
                 setPin(CLLocationCoordinate2D(latitude: here.lat, longitude: here.lng))
             }
         }
     }
 
     private func refreshDistance() {
-        guard let loc = rule.location else { distanceText = nil; return }
+        guard let loc = shownLocation else { distanceText = nil; return }
         Task { @MainActor in
             if let mi = await BlockLocation.shared.distanceMiles(toLat: loc.lat, lng: loc.lng) {
                 distanceText = mi < 0.1 ? "You are at this pin." : String(format: "You are %.1f mi from this pin.", mi)
@@ -514,11 +565,11 @@ struct AppRuleEditView: View {
     /// longer actually has, the exact stale-flag bug already fixed once in this file
     /// (see the "Unlock at specific times" toggle's own 2026-10-12 comment below).
     private func syncTogglesToRule() {
-        hasWindows = !rule.unlockWindows.isEmpty
+        hasWindows = !rule.unlockWindows.isEmpty || draftWindows != nil
         hasBudget = rule.budgetMinutes != nil
         hasCooldown = rule.cooldownMinutes != nil
         hasSessionLimit = rule.sessionLimitMinutes != nil
-        hasLocation = rule.location != nil
+        hasLocation = rule.location != nil || draftLocation != nil
     }
 }
 
