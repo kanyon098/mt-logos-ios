@@ -437,7 +437,7 @@ struct AppRuleEditView: View {
     }
 
     private var locationFooter: String {
-        var s = "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: when both are on, the app opens only when BOTH allow. Off: the place does not block. Smallest circle is about 50 ft; below about 330 ft your phone is checked by GPS when you open Switchback or move near the place, so keep Location on Always."
+        var s = "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: when both are on, the app opens only when BOTH allow. Off: the place does not block. Smallest circle is about 50 ft; below about 330 ft your phone is checked by GPS when you open Switchback or move near the place, so keep Location on Always with Precise Location on. Lowering either keeps apps with a place blocked, and your accountability partners can be told which setting changed (never where you are)."
         if !LocationRuleMonitor.shared.hasAlwaysAccess {
             s += " To work while Switchback is closed, set Location to Always in iPhone Settings > Switchback > Location. Until then the app stays blocked."
         }

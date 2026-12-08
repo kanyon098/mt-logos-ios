@@ -362,6 +362,17 @@ final class AppBlocking {
         return true
     }
 
+    /// 2026-12-07 (UNCOMPILED): waits 8 s (a setting being changed back and forth is not a report), then tells the server once per event.
+    /// Sends only the setting code. Retried on the next check if it could not be sent.
+    func reportLocationLimitedIfNeeded() {
+        guard LocationAccess.needsReport else { return }
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard LocationAccess.needsReport, let why = LocationAccess.code else { return }
+            if await postWithCookie("/api/blocking/location-lost", json: "{\"why\":\"\(why)\"}") { LocationAccess.markReported() }
+        }
+    }
+
     /// Gets this phone's secret ping id once, then checks in (and keeps a daily midnight wake so the extension can check in even if the app is not opened).
     private func registerAndPingCheckIn() {
         Task {

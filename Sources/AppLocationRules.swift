@@ -45,10 +45,14 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         let rules = rulesStore.loadAll()
         let wanted = rules.filter { $0.value.location != nil }
         for (token, rule) in rules where rule.location == nil { rulesStore.setLocationInside(nil, for: token) }
+        checkAccess(wanted: Array(wanted.keys))
         guard CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else { return }
         if !wanted.isEmpty, !askedAlways {
             let s = manager.authorizationStatus
-            if s == .notDetermined || s == .authorizedWhenInUse { askedAlways = true; manager.requestAlwaysAuthorization() }
+            // 2026-12-07 (UNCOMPILED): While Using first, Always second. Asking Always from "not asked yet" makes iOS report a temporary
+            // Always, which could later look like the person lowered it during first setup.
+            if s == .notDetermined { manager.requestWhenInUseAuthorization() }
+            else if s == .authorizedWhenInUse { askedAlways = true; manager.requestAlwaysAuthorization() }
         }
         var wantedIds = Set<String>()
         for (token, rule) in wanted {
@@ -76,13 +80,33 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         for (token, _) in wanted { reconcile(token) }
     }
 
+    private func accessCode() -> String? {
+        switch manager.authorizationStatus {
+        case .authorizedAlways: return manager.accuracyAuthorization == .reducedAccuracy ? "precise" : nil
+        case .authorizedWhenInUse: return "while_using"
+        case .notDetermined: return "ask"
+        default: return "off"
+        }
+    }
+
+    /// 2026-12-07 (UNCOMPILED): fail closed. Lowered access drops every stored inside/outside answer and shields the apps with a
+    /// place rule right away; the partner report follows if full access had been there before.
+    private func checkAccess(wanted: [ApplicationToken]) {
+        guard !wanted.isEmpty else { LocationAccess.clear(); return }
+        let before = LocationAccess.code
+        let now = accessCode()
+        if now != nil || before != nil { for t in wanted { AppBlockingRulesStore.shared.setLocationInside(nil, for: t) } }
+        LocationAccess.record(now)
+        if now != nil { ShieldReconciler.reconcile(store); AppBlocking.shared.reportLocationLimitedIfNeeded() }
+    }
+
     private func token(forRegion id: String) -> ApplicationToken? {
         AppBlockingRulesStore.shared.loadAll().first(where: { $0.value.location != nil && regionId($0.key) == id })?.key
     }
 
     private func handle(_ region: CLRegion, inside: Bool?) {
         guard let token = token(forRegion: region.identifier) else { return }
-        if let inside {
+        if let inside, !LocationAccess.degraded {
             // 2026-12-06: a zone smaller than the 100 m wake-up ring is only "near" when the ring says inside: ask the GPS for the
             // real answer (didUpdateLocations decides). Outside the ring is certain, so that is stored straight away.
             if inside, AppBlockingRulesStore.shared.rule(for: token).location?.isSmall == true {
@@ -134,7 +158,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     /// A fresh fix can only turn an ALLOWED zone to "inside" (distance within radius + GPS accuracy (capped at 100 m) + 25 m). It never changes a
     /// blocked zone and never sets anything to "outside"; the region callbacks keep doing that. Layer locking is not involved.
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
+        guard let fix = locations.last, fix.horizontalAccuracy >= 0, !LocationAccess.degraded else { return }
         // 2026-12-02: remember when and how exactly we last knew where the phone was (numbers only), so a later bug can be told apart from a stale fix.
         UserDefaults(suiteName: "group.com.mtlogos.app")?.set("fixAge0 acc=\(Int(fix.horizontalAccuracy))m", forKey: "mtlogos.loc.lastFix")
         let rulesStore = AppBlockingRulesStore.shared

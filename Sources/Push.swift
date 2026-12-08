@@ -31,7 +31,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // 2026-12-04 DNS guard: background DNS check (iOS decides when; asked for every 15 minutes).
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.dnsTaskId, using: nil) { task in
             Self.scheduleDnsCheck()
-            AppBlocking.shared.checkDnsGuard { task.setTaskCompleted(success: true) }
+            DispatchQueue.main.async { LocationRuleMonitor.shared.sync() }   // 2026-12-07 (UNCOMPILED): also notices lowered location access
+            AppBlocking.shared.checkDnsGuard { DispatchQueue.main.asyncAfter(deadline: .now() + 15) { task.setTaskCompleted(success: true) } }
         }
         Self.scheduleDnsCheck()
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in

@@ -270,7 +270,9 @@ final class AppBlockingRulesStore {
     /// Last known inside/outside state for an app's location rule, written by the main app's LocationRuleMonitor and
     /// read by the monitor extension before it lifts a shield. nil = unknown = treated as NOT allowed.
     func locationInside(for token: ApplicationToken) -> Bool? {
-        defaults?.object(forKey: "mtlogos.locInside." + tokenKey(token)) as? Bool
+        // 2026-12-07 (UNCOMPILED): without Always + Precise the stored answer is stale, so the place is unknown = blocked.
+        if LocationAccess.degraded { return nil }
+        return defaults?.object(forKey: "mtlogos.locInside." + tokenKey(token)) as? Bool
     }
 
     func setLocationInside(_ inside: Bool?, for token: ApplicationToken) {
@@ -702,6 +704,24 @@ enum PhoneCheckIn {
             if stFlag, (resp as? HTTPURLResponse)?.statusCode == 200 { g?.set(true, forKey: "mtlogos.st.pingedLost") }
         }.resume()
     }
+}
+
+/// 2026-12-07 (UNCOMPILED): location access watch for phones with place rules. Kept in the App Group so the monitor extension
+/// sees the same answer. Only the main app reads the permission. Holds a fixed setting code, never a position.
+enum LocationAccess {
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    private static let codeKey = "mtlogos.loc.degradedCode", wasFullKey = "mtlogos.loc.wasFull", reportedKey = "mtlogos.loc.reported"
+    static var code: String? { group?.string(forKey: codeKey) }
+    static var degraded: Bool { code != nil }
+    /// True only after full access was really there once and was then lowered: never during first setup.
+    static var needsReport: Bool { degraded && group?.bool(forKey: wasFullKey) == true && group?.bool(forKey: reportedKey) != true }
+    static func markReported() { group?.set(true, forKey: reportedKey) }
+    static func record(_ now: String?) {
+        if let now { group?.set(now, forKey: codeKey) }
+        else { group?.removeObject(forKey: codeKey); group?.set(true, forKey: wasFullKey); group?.set(false, forKey: reportedKey) }
+    }
+    /// No place rules: nothing to watch, nothing to report.
+    static func clear() { for k in [codeKey, wasFullKey, reportedKey] { group?.removeObject(forKey: k) } }
 }
 
 /// Why an app is blocked or allowed right now (2026-12-02). PURE: no stores, no clock, no location; everything comes in as arguments, so it is easy to
