@@ -84,6 +84,13 @@ jobs:
           get("/v1/apps/#{A}/appInfos")['data'].each do |inf|
             get("/v1/appInfos/#{inf['id']}/appInfoLocalizations")['data'].each { |l| puts "RESULT appinfo[#{at.(l)['locale']}] name=#{at.(l)['name']} privacyPolicyUrl=#{at.(l)['privacyPolicyUrl']}" }
           end
+          av2 = get("/v1/apps/#{A}/appAvailabilityV2")['data']
+          if av2.is_a?(Hash)
+            ta = get("/v2/appAvailabilities/#{av2['id']}/territoryAvailabilities?limit=200&include=territory")['data']
+            on = ta.select { |x| x.dig('attributes','available') }
+            puts "RESULT app territories=#{on.size} first=#{on.first(3).map { |x| x.dig('relationships','territory','data','id') }}"
+          end
+          get("/v1/apps/#{A}/subscriptionGroups")['data'].each { |g| get("/v1/subscriptionGroups/#{g['id']}/subscriptions")['data'].each { |s| av = get("/v1/subscriptions/#{s['id']}/subscriptionAvailability")['data']; puts "RESULT subterr #{s.dig('attributes','productId')} #{get("/v1/subscriptionAvailabilities/#{av['id']}/availableTerritories")['data'].map { |x| x['id'] }}" if av.is_a?(Hash) } }
           eula = get("/v1/apps/#{A}/endUserLicenseAgreement")['data']
           puts "RESULT customEULA=#{eula.is_a?(Hash)}"
           get("/v1/reviewSubmissions?filter%5Bapp%5D=#{A}&limit=10")['data'].each do |r|
