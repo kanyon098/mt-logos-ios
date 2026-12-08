@@ -180,7 +180,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     func load() {
         loadFailed = false
-        webView.loadHTMLString("<meta name=viewport content='width=device-width,viewport-fit=cover'><body style='background:#9a9a9a;margin:0;font:40px system-ui;padding-top:200px;text-align:center'><div id=t>start</div><script>var n=0;function f(){var v=(n++%2)?'light':'dark';window.webkit.messageHandlers.statusBar.postMessage(v);document.getElementById('t').textContent=v+' '+n;}f();setInterval(f,13000)</script>", baseURL: homeURL)
+        webView.loadHTMLString("<meta name=viewport content='width=device-width'><body style='background:#fff;font:28px system-ui;padding-top:120px;text-align:center'><div id=t>start</div><script>var t=document.getElementById('t');window.__iapProducts=function(p){t.textContent='products answered: '+p.length+' '+p.map(function(x){return x.displayName+' '+x.displayPrice}).join(', ')};setTimeout(function(){t.textContent='asked';window.webkit.messageHandlers.iap.postMessage({command:'products'})},3000)</script>", baseURL: homeURL)
     }
 
     /* Universal Link entry point — see project.yml's associated-domains entitlement

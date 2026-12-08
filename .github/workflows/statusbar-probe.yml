@@ -21,10 +21,14 @@ jobs:
           APP=$(find dd/Build/Products -maxdepth 2 -name '*.app' | head -n1)
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl launch "$UDID" com.mtlogos.app
-          for k in 1 2 3 4 5 6; do sleep 9; xcrun simctl io "$UDID" screenshot shot$k.png; done
+          sleep 30; xcrun simctl io "$UDID" screenshot shot1.png; sleep 20; xcrun simctl io "$UDID" screenshot shot2.png
+          xcrun simctl spawn "$UDID" launchctl list | grep -c mtlogos || echo "APP NOT RUNNING"
+          ls ~/Library/Logs/DiagnosticReports | grep -i mtlogos && cp ~/Library/Logs/DiagnosticReports/*ogos* . || echo "no crash report"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: statusbar-shots
-          path: "*.png"
+          path: |
+            *.png
+            *.ips
           retention-days: 1
