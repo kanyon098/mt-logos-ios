@@ -48,5 +48,47 @@ jobs:
             end
             puts "RESULT build #{n} not found yet" if list['data'].empty?
           end
+          A = app['id']
+          at = ->(x) { x['attributes'] || {} }
+          get("/v1/apps/#{A}/subscriptionGroups?limit=20")['data'].each do |g|
+            gl = get("/v1/subscriptionGroups/#{g['id']}/subscriptionGroupLocalizations")['data']
+            puts "RESULT subgroup '#{at.(g)['referenceName']}' localizations=#{gl.map { |l| [at.(l)['locale'], at.(l)['name'], at.(l)['state']] }}"
+            get("/v1/subscriptionGroups/#{g['id']}/subscriptions?limit=20")['data'].each do |s|
+              a = at.(s)
+              loc = get("/v1/subscriptions/#{s['id']}/subscriptionLocalizations")['data'].map { |l| [at.(l)['locale'], at.(l)['name'], at.(l)['state']] }
+              prices = get("/v1/subscriptions/#{s['id']}/prices?limit=200")['data'].size
+              av = get("/v1/subscriptions/#{s['id']}/subscriptionAvailability")['data']
+              terr = av.is_a?(Hash) ? get("/v1/subscriptionAvailabilities/#{av['id']}/availableTerritories?limit=200")['data'].size : 'none'
+              shot = get("/v1/subscriptions/#{s['id']}/appStoreReviewScreenshot")['data']
+              puts "RESULT sub #{a['productId']} state=#{a['state']} period=#{a['subscriptionPeriod']} loc=#{loc} prices=#{prices} territories=#{terr} reviewScreenshot=#{shot.is_a?(Hash)}"
+            end
+          end
+          get("/v1/apps/#{A}/appStoreVersions?limit=3")['data'].each do |v|
+            a = at.(v); b2 = get("/v1/appStoreVersions/#{v['id']}/build")['data']
+            bn = b2.is_a?(Hash) ? (b2['attributes'] || {})['version'] : nil
+            puts "RESULT storeversion #{a['versionString']} state=#{a['appStoreState']}/#{a['appVersionState']} build=#{bn}"
+          end
+          v = get("/v1/apps/#{A}/appStoreVersions?limit=1")['data'][0]
+          if v
+            get("/v1/appStoreVersions/#{v['id']}/appStoreVersionLocalizations")['data'].each do |l|
+              a = at.(l)
+              puts "RESULT description[#{a['locale']}] length=#{a['description'].to_s.length} supportUrl=#{a['supportUrl']}"
+              a['description'].to_s.each_line { |x| puts "RESULT DESC| #{x.chomp}" }
+            end
+            rd = get("/v1/appStoreVersions/#{v['id']}/appStoreReviewDetail")['data']
+            if rd.is_a?(Hash)
+              a = at.(rd); n = a['notes'].to_s
+              puts "RESULT reviewdetail demoRequired=#{a['demoAccountRequired']} demoNameSet=#{!a['demoAccountName'].to_s.empty?} demoPassSet=#{!a['demoAccountPassword'].to_s.empty?} notesLength=#{n.length} mentionsTerms=#{!!(n =~ /terms|eula/i)} mentionsSubscri=#{!!(n =~ /subscri/i)}"
+            end
+          end
+          get("/v1/apps/#{A}/appInfos")['data'].each do |inf|
+            get("/v1/appInfos/#{inf['id']}/appInfoLocalizations")['data'].each { |l| puts "RESULT appinfo[#{at.(l)['locale']}] name=#{at.(l)['name']} privacyPolicyUrl=#{at.(l)['privacyPolicyUrl']}" }
+          end
+          eula = get("/v1/apps/#{A}/endUserLicenseAgreement")['data']
+          puts "RESULT customEULA=#{eula.is_a?(Hash)}"
+          get("/v1/reviewSubmissions?filter%5Bapp%5D=#{A}&limit=10")['data'].each do |r|
+            items = get("/v1/reviewSubmissions/#{r['id']}/items?limit=20&include=appStoreVersion")['data']
+            puts "RESULT submission #{r['id']} state=#{at.(r)['state']} submitted=#{at.(r)['submittedDate']} items=#{items.size} #{items.map { |x| at.(x)['state'] }}"
+          end
           EOF
           ruby q.rb
