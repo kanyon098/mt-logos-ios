@@ -538,6 +538,24 @@ final class AppBlocking {
         DispatchQueue.main.async { AppDelegate.shared?.webView?.evaluateJavaScript(js) }
     }
 
+    /// 2026-12-08: the rule editor saves only on Done, so "may this be loosened?" is asked then, not when it opened.
+    /// Anything but a clear yes from the page (offline, old page, no answer in 20 s) means no.
+    private func askUnlockNow(_ reply: @escaping (Bool) -> Void) {
+        DispatchQueue.main.async {
+            var answered = false
+            let answer: (Bool) -> Void = { ok in
+                if answered { return }
+                answered = true
+                reply(ok)
+            }
+            guard let web = AppDelegate.shared?.webView else { answer(false); return }
+            web.callAsyncJavaScript("return window.mtlCanEditNow ? await window.mtlCanEditNow() : false;", arguments: [:], in: nil, in: .page) { result in
+                if case .success(let value) = result, (value as? Bool) == true { answer(true) } else { answer(false) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { answer(false) }
+        }
+    }
+
     /// Requests authorization (if needed) and presents the real system app picker modally
     /// over whatever view controller is on screen. On Done, chains straight into the rule
     /// editor for whatever's now selected (newly-added apps start fully blocked, Kanyon's
@@ -624,6 +642,10 @@ final class AppBlocking {
             canEdit: canEdit,
             layerLocking: layerLocking,
             pendingTokens: Set(selection.applicationTokens.filter { isPending($0) }),
+            unlockNow: { [weak self] reply in
+                guard let self else { reply(false); return }
+                self.askUnlockNow(reply)
+            },
             onConfirm: { [weak self] token, rule in
                 // Save / Full block tapped on a newly added app: NOW it gets its rule and shield.
                 guard let self else { return }
@@ -654,6 +676,7 @@ final class AppBlocking {
             }
         )
         let hosting = UIHostingController(rootView: editor)
+        hosting.isModalInPresentation = true   // no swipe-down: leaving goes through Back / Done, which asks about unsaved changes
         vc.present(hosting, animated: true)
     }
 

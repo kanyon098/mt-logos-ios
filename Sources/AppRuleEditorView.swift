@@ -22,6 +22,8 @@ struct AppRuleListView: View {
     /// 2026-11-24: apps that were just added and are NOT blocked yet. They show "Not blocked yet" and
     /// only get a rule (and a shield) when Save or Full block is confirmed in their editor.
     let pendingTokens: Set<ApplicationToken>
+    /// 2026-12-08: asks the page whether loosening is allowed right now.
+    let unlockNow: (@escaping (Bool) -> Void) -> Void
     let onConfirm: (ApplicationToken, AppBlockRule) -> Void
     let onSave: (ApplicationToken, AppBlockRule) -> Void
     let onDone: () -> Void
@@ -37,6 +39,8 @@ struct AppRuleListView: View {
                     layerLocking: layerLocking,
                     isPending: stillPending.contains(token),
                     reasonText: { RuleDecision.text(RuleDecision.nowReason(token: token, rule: AppBlockingRulesStore.shared.rule(for: token))) },
+                    unlockNow: unlockNow,
+                    savedRule: { AppBlockingRulesStore.shared.rule(for: token) },
                     onConfirm: { confirmed in
                         rules[token] = confirmed
                         stillPending.remove(token)
@@ -79,387 +83,413 @@ struct AppRuleListView: View {
     }
 }
 
-/// The four tiers, always in this order, each only enabled once the one above it is on
-/// - Kanyon's exact spec: "default is fully block and then from there you can say
-/// unlock at these times. Then... total time allotted per day or per week. And
-/// then... how much time between opens. And then... how long a session can be."
+/// One app's rule screen. 2026-12-08, Kanyon: "it doesnt save anything until you click done on the app you are editing".
+/// Every control only changes `rule`, a draft on this screen. The saved rule stays enforced until Done, which saves once
+/// or not at all. Leaving without Done (or the app being closed) saves nothing.
 struct AppRuleEditView: View {
     @State var rule: AppBlockRule
+    /// What the page said when the editor opened. Used only when layer locking is off.
     let canEdit: Bool
     let layerLocking: Bool
-    /// True for an app that was just added and is not blocked yet. In that mode nothing is applied
-    /// while he edits (commit() does not call onChange); Save / Full block calls onConfirm once.
+    /// Asks the page, at the moment of saving, whether loosening is allowed right now (an unlock can run out mid-edit).
+    let unlockNow: (@escaping (Bool) -> Void) -> Void
+    /// The rule that is really saved and enforced.
+    let savedRule: () -> AppBlockRule
+    /// True for an app that was just added and is not blocked yet: Done calls onConfirm once.
     let onConfirm: (AppBlockRule) -> Void
     let onChange: (AppBlockRule) -> Void
     @State private var isPending: Bool
+    /// The draft as the screen opened: anything different is "not saved yet".
+    @State private var initial: AppBlockRule
 
-    /// The last rule that was actually either tighter-or-equal, or explicitly allowed
-    /// because canEdit was true at the time - what an invalid (loosening, !canEdit)
-    /// edit reverts back to. See commit() below.
-    @State private var lastGoodRule: AppBlockRule
-    @State private var warning: String? = nil
-
-    @State private var hasWindows: Bool
-    @State private var hasBudget: Bool
-    @State private var hasCooldown: Bool
-    @State private var hasSessionLimit: Bool
-    // 2026-11-26: per-app location rule (see LocationRule in AppBlockingRules.swift).
-    @State private var hasLocation: Bool
+    @State private var locationOn: Bool
     @State private var distanceText: String? = nil
-    // 2026-11-28: "Lock this in?" confirmations while layer locking is on (tightening can not be undone without the partner).
+    @State private var notice: String? = nil
+    @State private var showNotice = false
     @State private var showSaveConfirm = false
     @State private var showTighten = false
-    @State private var tightenPending: AppBlockRule? = nil
-    @State private var tightenTitle = "Lock this in?"
-    // 2026-12-05, Kanyon: with layer locking on, turning on a number limit used to lock the default (60 / 15 / 10)
-    // before the person could choose. Now the toggle opens a draft value first; "Lock in" asks to confirm THAT value.
-    @State private var draftBudget: Int? = nil
-    @State private var draftPeriod: BudgetPeriod = .day
-    @State private var draftCooldown: Int? = nil
-    @State private var draftSession: Int? = nil
-    private var pickFirst: Bool { layerLocking && !isPending }
-    // 2026-12-08, Kanyon: the same for unlock times and the place. With layer locking on, nothing is applied (so nothing
-    // can be locked) until "Lock in ..." is tapped: before, turning on the place locked wherever the phone was.
-    @State private var draftWindows: [TimeWindow]? = nil
-    @State private var draftLocation: LocationRule? = nil
-    private var shownWindows: [TimeWindow] { draftWindows ?? rule.unlockWindows }
-    private var shownLocation: LocationRule? { draftLocation ?? rule.location }
+    @State private var showDiscard = false
+    @State private var checking = false
+    @Environment(\.presentationMode) private var presentation
 
     /// 2026-12-02: plain "why is this app blocked right now" line (nil for an app that is not blocked yet).
     let reasonText: (() -> String)?
 
-    init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, reasonText: (() -> String)? = nil, onConfirm: @escaping (AppBlockRule) -> Void = { _ in }, onChange: @escaping (AppBlockRule) -> Void) {
+    init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, reasonText: (() -> String)? = nil,
+         unlockNow: @escaping (@escaping (Bool) -> Void) -> Void, savedRule: @escaping () -> AppBlockRule,
+         onConfirm: @escaping (AppBlockRule) -> Void = { _ in }, onChange: @escaping (AppBlockRule) -> Void) {
         self.reasonText = reasonText
-        // 2026-12-06: a brand-new (pending) app starts with NOTHING chosen: Full block is off until he turns it on, so Save
-        // stays disabled until he picks Full block, times or a place.
-        // An older saved rule (no switch stored yet) becomes explicit here with the same meaning it always had.
-        var start = rule
-        if isPending { start.fullBlockFlag = false } else if start.fullBlockFlag == nil { start.fullBlockFlag = start.isFullyBlocked }
+        // 2026-12-06: a brand-new (pending) app starts with NOTHING chosen: Full block is off until he turns it on.
+        var start = Self.explicit(rule)
+        if isPending { start.fullBlockFlag = false }
         _rule = State(initialValue: start)
+        _initial = State(initialValue: start)
         self.canEdit = canEdit
         self.layerLocking = layerLocking
+        self.unlockNow = unlockNow
+        self.savedRule = savedRule
         _isPending = State(initialValue: isPending)
         self.onConfirm = onConfirm
         self.onChange = onChange
-        _lastGoodRule = State(initialValue: start)
-        _hasWindows = State(initialValue: !rule.unlockWindows.isEmpty)
-        _hasBudget = State(initialValue: rule.budgetMinutes != nil)
-        _hasCooldown = State(initialValue: rule.cooldownMinutes != nil)
-        _hasSessionLimit = State(initialValue: rule.sessionLimitMinutes != nil)
-        _hasLocation = State(initialValue: rule.location != nil)
+        _locationOn = State(initialValue: rule.location != nil)
     }
+
+    /// An older saved rule (no Full block switch stored yet) becomes explicit with the meaning it always had.
+    private static func explicit(_ r: AppBlockRule) -> AppBlockRule {
+        var x = r
+        if x.fullBlockFlag == nil { x.fullBlockFlag = x.isFullyBlocked }
+        x.normalize()
+        return x
+    }
+
+    private var dirty: Bool { rule != initial }
+    private var chosen: Bool { rule.isFullyBlocked || !rule.unlockWindows.isEmpty || rule.location != nil }
 
     var body: some View {
         Form {
-            if let warning {
-                Section { Text(warning).font(.caption).foregroundColor(.red) }
-            }
-            if !isPending, let reasonText {
-                Section(footer: Text(DecisionLog.lines.last.map { "Last check: " + $0 } ?? "")) {
-                    Text(reasonText()).font(.subheadline.weight(.semibold))
-                }
-            }
-            // 2026-12-06, Kanyon: Full block is its own switch for every app. Order of checks (first match blocks): clock changed,
-            // Full block, unlock times (if on), place (if on), time limit. A switch that is OFF never blocks anything.
-            Section(footer: Text("On: this app is blocked all day, every day, and the settings below are ignored. Off: the times and place below decide, and any you leave off do not block.")) {
-                Toggle("Full block", isOn: Binding(
-                    get: { rule.isFullyBlocked },
-                    set: { on in rule.fullBlockFlag = on; commit() }
-                ))
-            }
-            if isPending {
-                Section(footer: Text("Not blocked yet. Turn on Full block, or set times or a place below, then tap Save. Nothing is restricted until you do.")) {
-                    Button("Save") {
-                        if layerLocking { showSaveConfirm = true } else { savePending() }
-                    }
-                    .disabled(!(rule.isFullyBlocked || hasWindows || rule.location != nil))
-                }
-            }
-            // 2026-12-08, Kanyon: the unlock windows belong to this switch, so they sit directly under it.
-            Section(footer: Text("On: the app opens only during the times you set below. Off: times do not block it.")) {
-                Toggle("Unlock at specific times", isOn: $hasWindows.animation())
-                    .onChange(of: hasWindows) { on in
-                        if on {
-                            if pickFirst {
-                                // 8:00 to 20:00 is only a suggestion until "Lock in these times".
-                                if rule.unlockWindows.isEmpty && draftWindows == nil { draftWindows = [TimeWindow(startMinute: 8*60, endMinute: 20*60)] }
-                                return
-                            }
-                            if rule.unlockWindows.isEmpty { rule.unlockWindows = [TimeWindow(startMinute: 8*60, endMinute: 20*60)] }
-                            rule.fullBlockFlag = false   // choosing times means the app is meant to open at them
-                            commit()
-                            return
-                        }
-                        /* 2026-10-12 audit: turning a tier off resets every deeper switch too, not just the next one,
-                           so none can read "on" for a limit that is no longer saved. */
-                        draftWindows = nil; hasBudget = false; hasCooldown = false; hasSessionLimit = false
-                        if pickFirst && rule.unlockWindows.isEmpty { return }
-                        rule.unlockWindows = []
-                        commit()
-                    }
-                if hasWindows {
-                    ForEach(shownWindows.indices, id: \.self) { i in
-                        TimeWindowRow(window: windowBinding(i), onChange: { if !pickFirst { commit() } })
-                    }
-                    .onDelete { idx in
-                        var list = shownWindows
-                        list.remove(atOffsets: idx)
-                        if pickFirst && !list.isEmpty { draftWindows = list; return }
-                        draftWindows = nil
-                        if list.isEmpty { hasBudget = false; hasCooldown = false; hasSessionLimit = false }
-                        if pickFirst && rule.unlockWindows.isEmpty { hasWindows = false; return }
-                        rule.unlockWindows = list
-                        if list.isEmpty { hasWindows = false }   // same cascade as the switch above
-                        commit()
-                    }
-                    Button("+ Add another window") {
-                        let more = TimeWindow(startMinute: 8*60, endMinute: 20*60)
-                        if pickFirst { draftWindows = shownWindows + [more] } else { rule.unlockWindows.append(more); commit() }
-                    }
-                    if pickFirst, let d = draftWindows, d != rule.unlockWindows {
-                        Text("Not saved yet.").font(.caption).foregroundColor(.secondary)
-                        Button("Lock in these times") {
-                            var r = rule; r.unlockWindows = d; r.fullBlockFlag = false
-                            draftWindows = nil
-                            lockIn(r, title: "Lock in unlock times \(Self.windowsText(d))?")
-                        }
-                        Button("Cancel", role: .cancel) { cancelDraft { draftWindows = nil; if rule.unlockWindows.isEmpty { hasWindows = false } } }
-                    }
-                }
-            }
-
-            // 2026-11-26, Kanyon: a map rule per app. COMBINES with the times above as AND: the app opens only when the
-            // time rule allows AND the location rule allows. No times set = no time limit, location alone decides.
-            Section(footer: Text(locationFooter)) {
-                Toggle("Location rule", isOn: $hasLocation.animation())
-                    .onChange(of: hasLocation) { on in
-                        if on {
-                            // A saved pin stays where it is. Otherwise the current spot is offered (setPin keeps it a draft).
-                            if shownLocation == nil { useMyLocation(onlyIfEmpty: true) }
-                        } else {
-                            draftLocation = nil
-                            distanceText = nil
-                            if rule.location != nil { rule.location = nil; commit() }
-                        }
-                    }
-            }
-            if hasLocation {
-                Section("Location") {
-                    Picker("Inside the circle", selection: Binding(
-                        get: { shownLocation?.allowInside ?? true },
-                        set: { v in if var l = shownLocation { l.allowInside = v; if pickFirst { draftLocation = l } else { rule.location = l; commit() } } }
-                    )) {
-                        Text("App allowed").tag(true)
-                        Text("App blocked").tag(false)
-                    }.pickerStyle(.segmented)
-                    RuleMapPicker(
-                        coordinate: shownLocation.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
-                        radius: shownLocation?.radiusMeters ?? 500,
-                        onPick: { c in setPin(c) }
-                    )
-                    .frame(height: 220)
-                    .listRowInsets(EdgeInsets())
-                    Button("Use my current location") { useMyLocation() }
-                    if let loc = shownLocation {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Radius: \(Self.radiusText(loc.radiusMeters))")
-                            Slider(value: Binding(
-                                get: { loc.radiusMeters },
-                                set: { v in if var l = shownLocation { l.radiusMeters = v; if pickFirst { draftLocation = l } else { rule.location = l } } }
-                            ), in: LocationRule.minRadiusMeters...5000, step: 5, onEditingChanged: { editing in if !editing && !pickFirst { commit() } })
-                        }
-                        if let distanceText { Text(distanceText).font(.caption).foregroundColor(.secondary) }
-                    } else {
-                        Text("Press and hold on the map to drop a pin.").font(.caption).foregroundColor(.secondary)
-                    }
-                    if pickFirst, let d = draftLocation, d != rule.location {
-                        Text("Not saved yet. Press and hold on the map to move the pin.").font(.caption).foregroundColor(.secondary)
-                        Button("Lock in this place") {
-                            var r = rule; r.location = d; r.fullBlockFlag = false
-                            draftLocation = nil
-                            lockIn(r, title: "Lock in: app \(d.allowInside ? "allowed" : "blocked") inside \(Self.radiusText(d.radiusMeters)) of this pin?")
-                        }
-                        Button("Cancel", role: .cancel) { cancelDraft { draftLocation = nil; if rule.location == nil { hasLocation = false }; refreshDistance() } }
-                    }
-                }
-            }
-
-            // 2026-11-29: the website follows the app. Same schedule, limits and location rule; turning it off is a loosening.
-            // 2026-12-05, Kanyon: this card was moved to the top.
-            // 2026-12-08, Kanyon: times (with their windows) and the place come first, so it sits below them.
-            Section(footer: Text(websiteFooter)) {
-                NavigationLink(destination: KnownSitePicker(selected: Binding(
-                    get: { rule.siteId },
-                    set: { id in rule.siteId = id; rule.alsoWebsite = (id != nil) ? true : nil; commit() }
-                ))) {
-                    HStack {
-                        Text("Which site is this?")
-                        Spacer()
-                        Text(KnownSites.site(rule.siteId)?.name ?? "Other / none").foregroundColor(.secondary)
-                    }
-                }
-                if rule.siteId != nil {
-                    Toggle("Also apply to the website", isOn: Binding(
-                        get: { rule.alsoWebsite == true },
-                        set: { on in rule.alsoWebsite = on; commit() }
-                    ))
-                }
-            }
-            if hasWindows && !rule.unlockWindows.isEmpty {
-                Section(footer: Text("Total time this app can be open, within your unlock windows.")) {
-                    Toggle("Limit total time", isOn: $hasBudget.animation())
-                        .onChange(of: hasBudget) { on in
-                            if on, rule.budgetMinutes == nil {
-                                // Layer locking: pick the amount first (60 is only a suggestion); "Lock in" confirms it.
-                                if pickFirst { draftBudget = 60; draftPeriod = rule.budgetPeriod; return }
-                                rule.budgetMinutes = 60
-                            }
-                            // Same cascade-reset fix as hasWindows above.
-                            if !on { draftBudget = nil; draftCooldown = nil; draftSession = nil; rule.budgetMinutes = nil; hasCooldown = false; hasSessionLimit = false }
-                            commit()
-                        }
-                }
-
-                if hasBudget {
-                    Section("Time budget") {
-                        Stepper("\(pickFirst ? (draftBudget ?? rule.budgetMinutes ?? 60) : (rule.budgetMinutes ?? 60)) minutes", value: Binding(
-                            get: { pickFirst ? (draftBudget ?? rule.budgetMinutes ?? 60) : (rule.budgetMinutes ?? 60) },
-                            set: { v in
-                                if pickFirst { if draftBudget == nil { draftPeriod = rule.budgetPeriod }; draftBudget = v }
-                                else { rule.budgetMinutes = v; commit() }
-                            }
-                        ), in: 5...600, step: 5)
-                        Picker("Per", selection: Binding(
-                            get: { pickFirst && draftBudget != nil ? draftPeriod : rule.budgetPeriod },
-                            set: { p in
-                                if pickFirst { if draftBudget == nil { draftBudget = rule.budgetMinutes ?? 60 }; draftPeriod = p }
-                                else { rule.budgetPeriod = p; commit() }
-                            }
-                        )) {
-                            Text("Day").tag(BudgetPeriod.day)
-                            Text("Week").tag(BudgetPeriod.week)
-                        }.pickerStyle(.segmented)
-                        if pickFirst, let d = draftBudget, d != rule.budgetMinutes || draftPeriod != rule.budgetPeriod {
-                            Button("Lock in \(d) minutes a \(draftPeriod == .day ? "day" : "week")") {
-                                var r = rule; r.budgetMinutes = d; r.budgetPeriod = draftPeriod
-                                lockIn(r, title: "Lock in \(d) minutes a \(draftPeriod == .day ? "day" : "week")?")
-                            }
-                            Button("Cancel", role: .cancel) { cancelDraft { draftBudget = nil; if rule.budgetMinutes == nil { hasBudget = false } } }
-                        }
-                    }
-
-                    if rule.budgetMinutes != nil {
-                    Section(footer: Text("How long to wait after closing it before it can be opened again.")) {
-                        Toggle("Require a gap between opens", isOn: $hasCooldown.animation())
-                            .onChange(of: hasCooldown) { on in
-                                if on, rule.cooldownMinutes == nil {
-                                    if pickFirst { draftCooldown = 15; return }
-                                    rule.cooldownMinutes = 15
-                                }
-                                if !on { draftCooldown = nil; draftSession = nil; rule.cooldownMinutes = nil; hasSessionLimit = false }
-                                commit()
-                            }
-                    }
-
-                    if hasCooldown {
-                        Section("Cooldown") {
-                            Stepper("\(pickFirst ? (draftCooldown ?? rule.cooldownMinutes ?? 15) : (rule.cooldownMinutes ?? 15)) minutes between opens", value: Binding(
-                                get: { pickFirst ? (draftCooldown ?? rule.cooldownMinutes ?? 15) : (rule.cooldownMinutes ?? 15) },
-                                set: { v in if pickFirst { draftCooldown = v } else { rule.cooldownMinutes = v; commit() } }
-                            ), in: 1...240, step: 1)
-                            if pickFirst, let d = draftCooldown, d != rule.cooldownMinutes {
-                                Button("Lock in \(d) minutes between opens") {
-                                    var r = rule; r.cooldownMinutes = d
-                                    lockIn(r, title: "Lock in \(d) minutes between opens?")
-                                }
-                                Button("Cancel", role: .cancel) { cancelDraft { draftCooldown = nil; if rule.cooldownMinutes == nil { hasCooldown = false } } }
-                            }
-                        }
-
-                        if rule.cooldownMinutes != nil {
-                        Section(footer: Text("Locks the app automatically after this many minutes in one sitting, to break up long scrolling sessions.")) {
-                            Toggle("Limit session length", isOn: $hasSessionLimit.animation())
-                                .onChange(of: hasSessionLimit) { on in
-                                    if on, rule.sessionLimitMinutes == nil {
-                                        if pickFirst { draftSession = 10; return }
-                                        rule.sessionLimitMinutes = 10
-                                    }
-                                    if !on { draftSession = nil; rule.sessionLimitMinutes = nil }
-                                    commit()
-                                }
-                        }
-
-                        if hasSessionLimit {
-                            Section("Session limit") {
-                                Stepper("\(pickFirst ? (draftSession ?? rule.sessionLimitMinutes ?? 10) : (rule.sessionLimitMinutes ?? 10)) minutes per sitting", value: Binding(
-                                    get: { pickFirst ? (draftSession ?? rule.sessionLimitMinutes ?? 10) : (rule.sessionLimitMinutes ?? 10) },
-                                    set: { v in if pickFirst { draftSession = v } else { rule.sessionLimitMinutes = v; commit() } }
-                                ), in: 1...120, step: 1)
-                                if pickFirst, let d = draftSession, d != rule.sessionLimitMinutes {
-                                    Button("Lock in \(d) minutes per sitting") {
-                                        var r = rule; r.sessionLimitMinutes = d
-                                        lockIn(r, title: "Lock in \(d) minutes per sitting?")
-                                    }
-                                    Button("Cancel", role: .cancel) { cancelDraft { draftSession = nil; if rule.sessionLimitMinutes == nil { hasSessionLimit = false } } }
-                                }
-                            }
-                        }
-                        }
-                    }
-                    }
-                }
-            }
+            statusSections
+            fullBlockSection
+            timesSection
+            locationSections
+            websiteSection
+            limitSections
         }
+        .disabled(checking)
         .navigationTitle("App rules")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button("Back") { if dirty { showDiscard = true } else { close() } }.disabled(checking)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Done") { done() }.disabled(checking)
+            }
+        }
+        .alert("Discard changes?", isPresented: $showDiscard) {
+            Button("Keep editing", role: .cancel) { }
+            Button("Discard", role: .destructive) { close() }
+        } message: {
+            Text("Nothing on this screen has been saved.")
+        }
+        .alert("Not saved", isPresented: $showNotice) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(notice ?? "")
+        }
         .alert("Block this app?", isPresented: $showSaveConfirm) {
             Button("Cancel", role: .cancel) { }
             Button("Confirm") { savePending() }
         } message: {
-            Text("Layer locking is on. Once you save this, you will not be able to loosen it without your partner's approval, or during your Scheduled unlock.")
+            Text("Layer locking is on. Once you save this, you will not be able to loosen it without your partner's approval, or during your Scheduled unlock.\n\n" + lockSummary(from: nil))
         }
-        .alert(tightenTitle, isPresented: $showTighten) {
-            Button("Cancel", role: .cancel) { tightenPending = nil; tightenTitle = "Lock this in?" }
-            Button("Confirm") {
-                tightenTitle = "Lock this in?"
-                if let r = tightenPending {
-                    rule = r
-                    lastGoodRule = r
-                    syncTogglesToRule()
-                    warning = nil
-                    onChange(r)
-                }
-                tightenPending = nil
-            }
+        .alert("Lock this in?", isPresented: $showTighten) {
+            Button("Cancel", role: .cancel) { }
+            Button("Confirm") { finish(confirmed: true) }
         } message: {
-            Text("Layer locking is on. Once you make this rule stricter, you will not be able to loosen it again without your partner's approval, or during your Scheduled unlock.")
+            Text("Layer locking is on. Once you make this rule stricter, you will not be able to loosen it again without your partner's approval, or during your Scheduled unlock.\n\n" + lockSummary(from: Self.explicit(savedRule())))
         }
     }
 
-    /// 2026-12-05: applies a value picked in a draft (layer locking on). commit() decides as before: stricter asks
-    /// "Lock in ...?", looser is refused unless canEdit. No change to the locking rules themselves.
-    private func lockIn(_ r: AppBlockRule, title: String) {
-        draftBudget = nil; draftCooldown = nil; draftSession = nil
-        tightenTitle = title
-        rule = r
-        commit()
-        if !showTighten { tightenTitle = "Lock this in?" }
+    // MARK: sections
+
+    @ViewBuilder private var statusSections: some View {
+        if dirty {
+            Section { Text("Not saved yet. Nothing changes until you tap Done.").font(.caption).foregroundColor(.orange) }
+        }
+        if !isPending, let reasonText {
+            Section(footer: Text(DecisionLog.lines.last.map { "Last check: " + $0 } ?? "")) {
+                Text(reasonText()).font(.subheadline.weight(.semibold))
+            }
+        }
+        if isPending {
+            Section { Text("Not blocked yet. Turn on Full block, or set times or a place below, then tap Done. Nothing is restricted until you do.").font(.caption) }
+        }
     }
 
-    private func cancelDraft(_ reset: () -> Void) {
-        reset()
-        warning = nil
+    // 2026-12-06, Kanyon: Full block is its own switch for every app. Order of checks (first match blocks): clock changed,
+    // Full block, unlock times (if on), place (if on), time limit. A switch that is OFF never blocks anything.
+    private var fullBlockSection: some View {
+        Section(footer: Text("On: this app is blocked all day, every day, and the settings below are ignored. Off: the times and place below decide, and any you leave off do not block.")) {
+            Toggle("Full block", isOn: Binding(get: { rule.isFullyBlocked }, set: { on in rule.fullBlockFlag = on }))
+        }
+    }
+
+    // 2026-12-08, Kanyon: the unlock windows belong to this switch, so they sit directly under it.
+    private var timesSection: some View {
+        Section(footer: Text("On: the app opens only during the times you set below. Off: times do not block it.")) {
+            Toggle("Unlock at specific times", isOn: Binding(get: { !rule.unlockWindows.isEmpty }, set: { on in setTimes(on) }).animation())
+            if !rule.unlockWindows.isEmpty {
+                ForEach(rule.unlockWindows.indices, id: \.self) { i in
+                    TimeWindowRow(window: windowBinding(i), onChange: { })
+                }
+                .onDelete { idx in
+                    var list = rule.unlockWindows
+                    list.remove(atOffsets: idx)
+                    if list.isEmpty { setTimes(false) } else { rule.unlockWindows = list }
+                }
+                Button("+ Add another window") { rule.unlockWindows.append(TimeWindow(startMinute: 8*60, endMinute: 20*60)) }
+            }
+        }
+    }
+
+    // 2026-11-26, Kanyon: a map rule per app. COMBINES with the times above as AND: the app opens only when the
+    // time rule allows AND the location rule allows. No times set = no time limit, location alone decides.
+    @ViewBuilder private var locationSections: some View {
+        Section(footer: Text(locationFooter)) {
+            Toggle("Location rule", isOn: Binding(get: { locationOn }, set: { on in setLocation(on) }).animation())
+        }
+        if locationOn {
+            Section("Location") {
+                Picker("Inside the circle", selection: Binding(
+                    get: { rule.location?.allowInside ?? true },
+                    set: { v in if var l = rule.location { l.allowInside = v; rule.location = l } }
+                )) {
+                    Text("App allowed").tag(true)
+                    Text("App blocked").tag(false)
+                }.pickerStyle(.segmented)
+                RuleMapPicker(
+                    coordinate: rule.location.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                    radius: rule.location?.radiusMeters ?? 500,
+                    onPick: { c in setPin(c) }
+                )
+                .frame(height: 220)
+                .listRowInsets(EdgeInsets())
+                Button("Use my current location") { useMyLocation() }
+                if let loc = rule.location {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Radius: \(Self.radiusText(loc.radiusMeters))")
+                        Slider(value: Binding(
+                            get: { rule.location?.radiusMeters ?? loc.radiusMeters },
+                            set: { v in if var l = rule.location { l.radiusMeters = v; rule.location = l } }
+                        ), in: LocationRule.minRadiusMeters...5000, step: 5)
+                    }
+                    if let distanceText { Text(distanceText).font(.caption).foregroundColor(.secondary) }
+                } else {
+                    Text("Press and hold on the map to drop a pin.").font(.caption).foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    // 2026-11-29: the website follows the app. Same schedule, limits and location rule; turning it off is a loosening.
+    private var websiteSection: some View {
+        Section(footer: Text(websiteFooter)) {
+            NavigationLink(destination: KnownSitePicker(selected: Binding(
+                get: { rule.siteId },
+                set: { id in rule.siteId = id; rule.alsoWebsite = (id != nil) ? true : nil }
+            ))) {
+                HStack {
+                    Text("Which site is this?")
+                    Spacer()
+                    Text(KnownSites.site(rule.siteId)?.name ?? "Other / none").foregroundColor(.secondary)
+                }
+            }
+            if rule.siteId != nil {
+                Toggle("Also apply to the website", isOn: Binding(get: { rule.alsoWebsite == true }, set: { on in rule.alsoWebsite = on }))
+            }
+        }
+    }
+
+    @ViewBuilder private var limitSections: some View {
+        if !rule.unlockWindows.isEmpty {
+            Section(footer: Text("Total time this app can be open, within your unlock windows.")) {
+                Toggle("Limit total time", isOn: Binding(
+                    get: { rule.budgetMinutes != nil },
+                    set: { on in rule.budgetMinutes = on ? (initial.budgetMinutes ?? 60) : nil; rule.normalize() }
+                ).animation())
+            }
+            if rule.budgetMinutes != nil {
+                Section("Time budget") {
+                    Stepper("\(rule.budgetMinutes ?? 60) minutes", value: Binding(get: { rule.budgetMinutes ?? 60 }, set: { v in rule.budgetMinutes = v }), in: 5...600, step: 5)
+                    Picker("Per", selection: Binding(get: { rule.budgetPeriod }, set: { p in rule.budgetPeriod = p })) {
+                        Text("Day").tag(BudgetPeriod.day)
+                        Text("Week").tag(BudgetPeriod.week)
+                    }.pickerStyle(.segmented)
+                }
+                cooldownSections
+            }
+        }
+    }
+
+    @ViewBuilder private var cooldownSections: some View {
+        Section(footer: Text("How long to wait after closing it before it can be opened again.")) {
+            Toggle("Require a gap between opens", isOn: Binding(
+                get: { rule.cooldownMinutes != nil },
+                set: { on in rule.cooldownMinutes = on ? (initial.cooldownMinutes ?? 15) : nil; rule.normalize() }
+            ).animation())
+        }
+        if rule.cooldownMinutes != nil {
+            Section("Cooldown") {
+                Stepper("\(rule.cooldownMinutes ?? 15) minutes between opens", value: Binding(get: { rule.cooldownMinutes ?? 15 }, set: { v in rule.cooldownMinutes = v }), in: 1...240, step: 1)
+            }
+            Section(footer: Text("Locks the app automatically after this many minutes in one sitting, to break up long scrolling sessions.")) {
+                Toggle("Limit session length", isOn: Binding(
+                    get: { rule.sessionLimitMinutes != nil },
+                    set: { on in rule.sessionLimitMinutes = on ? (initial.sessionLimitMinutes ?? 10) : nil }
+                ).animation())
+            }
+            if rule.sessionLimitMinutes != nil {
+                Section("Session limit") {
+                    Stepper("\(rule.sessionLimitMinutes ?? 10) minutes per sitting", value: Binding(get: { rule.sessionLimitMinutes ?? 10 }, set: { v in rule.sessionLimitMinutes = v }), in: 1...120, step: 1)
+                }
+            }
+        }
+    }
+
+    // MARK: draft changes (nothing here saves)
+
+    private func setTimes(_ on: Bool) {
+        if on {
+            rule.unlockWindows = initial.unlockWindows.isEmpty ? [TimeWindow(startMinute: 8*60, endMinute: 20*60)] : initial.unlockWindows
+            rule.fullBlockFlag = false   // choosing times means the app is meant to open at them
+        } else {
+            rule.unlockWindows = []
+            rule.normalize()             // also clears every limit that depends on the times
+            restoreFullBlock()
+        }
+    }
+
+    private func setLocation(_ on: Bool) {
+        locationOn = on
+        if on {
+            // A saved pin comes back where it was. Otherwise the current spot is offered; it is only a draft.
+            if let saved = initial.location { rule.location = saved; rule.fullBlockFlag = false; refreshDistance() }
+            else { useMyLocation(onlyIfEmpty: true) }
+        } else {
+            rule.location = nil
+            distanceText = nil
+            restoreFullBlock()
+        }
+    }
+
+    /// Switching times or the place back off puts Full block back if that is how the screen opened.
+    private func restoreFullBlock() {
+        if !isPending, initial.isFullyBlocked, rule.unlockWindows.isEmpty, rule.location == nil { rule.fullBlockFlag = true }
+    }
+
+    private func windowBinding(_ i: Int) -> Binding<TimeWindow> {
+        Binding(
+            get: { rule.unlockWindows.indices.contains(i) ? rule.unlockWindows[i] : TimeWindow(startMinute: 8*60, endMinute: 20*60) },
+            set: { w in if rule.unlockWindows.indices.contains(i) { rule.unlockWindows[i] = w } }
+        )
+    }
+
+    private func setPin(_ c: CLLocationCoordinate2D) {
+        guard locationOn else { return }   // switched off while the phone was still finding itself
+        var l = rule.location ?? LocationRule(lat: c.latitude, lng: c.longitude, radiusMeters: 500, allowInside: true)
+        l.lat = c.latitude
+        l.lng = c.longitude
+        rule.location = l
+        rule.fullBlockFlag = false   // choosing a place means the app is meant to open there
+        refreshDistance()
+    }
+
+    private func useMyLocation(onlyIfEmpty: Bool = false) {
+        Task { @MainActor in
+            if let here = await BlockLocation.shared.currentCoordinate() {
+                // A pin chosen while we were waiting wins over the current spot.
+                if onlyIfEmpty && rule.location != nil { return }
+                setPin(CLLocationCoordinate2D(latitude: here.lat, longitude: here.lng))
+            }
+        }
+    }
+
+    private func refreshDistance() {
+        guard let loc = rule.location else { distanceText = nil; return }
+        Task { @MainActor in
+            if let mi = await BlockLocation.shared.distanceMiles(toLat: loc.lat, lng: loc.lng) {
+                distanceText = mi < 0.1 ? "You are at this pin." : String(format: "You are %.1f mi from this pin.", mi)
+            } else {
+                distanceText = nil
+            }
+        }
+    }
+
+    // MARK: Done
+
+    private func close() { presentation.wrappedValue.dismiss() }
+
+    private func refuse(_ text: String) {
+        notice = text
+        showNotice = true
+    }
+
+    private func done() {
+        rule.normalize()
+        if isPending {
+            guard chosen else { refuse("Turn on Full block, or set times or a place, then tap Done. Tap Back to leave this app unblocked."); return }
+            if layerLocking { showSaveConfirm = true } else { savePending() }
+            return
+        }
+        if !dirty { close(); return }
+        finish(confirmed: false)
+    }
+
+    /// Judged against the SAVED rule, with the unlock state of this moment. Saves the whole draft or nothing.
+    /// Called again from "Confirm", so an unlock that ran out while the question was open still blocks loosening.
+    private func finish(confirmed: Bool) {
+        let draft = rule
+        let decide: (Bool) -> Void = { mayLoosen in
+            checking = false
+            let saved = Self.explicit(savedRule())
+            if draft == saved { close(); return }
+            if !appBlockRuleIsTighterOrEqual(from: saved, to: draft) && !mayLoosen {
+                refuse("That loosens this app's rule. Ask your accountability partner for the usual 10 minutes first.")
+                return
+            }
+            // Something got stricter (the saved rule is not at least as strict as the draft): ask once.
+            if layerLocking && !confirmed && !appBlockRuleIsTighterOrEqual(from: draft, to: saved) {
+                showTighten = true
+                return
+            }
+            onChange(draft)
+            close()
+        }
+        if appBlockRuleIsTighterOrEqual(from: Self.explicit(savedRule()), to: draft) { decide(false) }
+        else if !layerLocking { decide(canEdit) }
+        else { checking = true; unlockNow(decide) }
     }
 
     private func savePending() {
         rule.normalize()
         onConfirm(rule)
-        lastGoodRule = rule
+        initial = rule
         isPending = false
+        close()
     }
 
+    /// What the question is about, one line per setting that changes (everything chosen, for a new app).
+    private func lockSummary(from old: AppBlockRule?) -> String {
+        var lines: [String] = []
+        let r = rule
+        if r.isFullyBlocked {
+            lines.append("Blocked all day, every day")
+        } else {
+            if old == nil || old?.isFullyBlocked == true || old?.unlockWindows != r.unlockWindows {
+                if !r.unlockWindows.isEmpty { lines.append("Opens only " + Self.windowsText(r.unlockWindows)) }
+                else if old?.unlockWindows.isEmpty == false { lines.append("No time rule") }
+            }
+            if old == nil || old?.isFullyBlocked == true || old?.location != r.location {
+                if let l = r.location { lines.append("App \(l.allowInside ? "allowed" : "blocked") inside \(Self.radiusText(l.radiusMeters)) of the pin") }
+                else if old?.location != nil { lines.append("No place rule") }
+            }
+            if let m = r.budgetMinutes, old == nil || old?.budgetMinutes != m || old?.budgetPeriod != r.budgetPeriod {
+                lines.append("\(m) minutes a \(r.budgetPeriod == .day ? "day" : "week")")
+            }
+            if let m = r.cooldownMinutes, old == nil || old?.cooldownMinutes != m { lines.append("\(m) minutes between opens") }
+            if let m = r.sessionLimitMinutes, old == nil || old?.sessionLimitMinutes != m { lines.append("\(m) minutes per sitting") }
+        }
+        if r.websiteOn, old == nil || old?.websiteOn != true || old?.siteId != r.siteId {
+            lines.append("Website too: " + (KnownSites.site(r.siteId)?.name ?? "chosen site"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    // MARK: text
+
     private var websiteFooter: String {
-        if rule.websiteOn, !isPending, !WebDomainBlocker.lastApplyOk {
+        if rule.websiteOn, !isPending, !dirty, !WebDomainBlocker.lastApplyOk {
             return "The website part is not active right now. The app rule still works."
         }
         return rule.websiteOn ? "Also blocks this site in Safari and other browsers whenever the app is blocked." : "Pick the site to block it in browsers too."
@@ -479,97 +509,10 @@ struct AppRuleEditView: View {
         return String(format: "%.1f mi", meters / 1609.34)
     }
 
-    private func windowBinding(_ i: Int) -> Binding<TimeWindow> {
-        Binding(
-            get: { shownWindows.indices.contains(i) ? shownWindows[i] : TimeWindow(startMinute: 8*60, endMinute: 20*60) },
-            set: { w in
-                var list = shownWindows
-                guard list.indices.contains(i) else { return }
-                list[i] = w
-                if pickFirst { draftWindows = list } else { rule.unlockWindows = list }
-            }
-        )
-    }
-
     private static func windowsText(_ list: [TimeWindow]) -> String {
         let f = DateFormatter(); f.timeStyle = .short; f.dateStyle = .none
         let at = { (m: Int) -> String in f.string(from: Calendar.current.date(bySettingHour: m / 60, minute: m % 60, second: 0, of: Date()) ?? Date()) }
         return list.map { at($0.startMinute) + " to " + at($0.endMinute) }.joined(separator: ", ")
-    }
-
-    private func setPin(_ c: CLLocationCoordinate2D) {
-        guard hasLocation else { return }   // switched off while the phone was still finding itself
-        var l = shownLocation ?? LocationRule(lat: c.latitude, lng: c.longitude, radiusMeters: 500, allowInside: true)
-        l.lat = c.latitude
-        l.lng = c.longitude
-        if pickFirst { draftLocation = l; refreshDistance(); return }
-        rule.location = l
-        rule.fullBlockFlag = false   // choosing a place means the app is meant to open there
-        commit()
-        refreshDistance()
-    }
-
-    private func useMyLocation(onlyIfEmpty: Bool = false) {
-        Task { @MainActor in
-            if let here = await BlockLocation.shared.currentCoordinate() {
-                // A pin chosen while we were waiting wins over the current spot.
-                if onlyIfEmpty && shownLocation != nil { return }
-                setPin(CLLocationCoordinate2D(latitude: here.lat, longitude: here.lng))
-            }
-        }
-    }
-
-    private func refreshDistance() {
-        guard let loc = shownLocation else { distanceText = nil; return }
-        Task { @MainActor in
-            if let mi = await BlockLocation.shared.distanceMiles(toLat: loc.lat, lng: loc.lng) {
-                distanceText = mi < 0.1 ? "You are at this pin." : String(format: "You are %.1f mi from this pin.", mi)
-            } else {
-                distanceText = nil
-            }
-        }
-    }
-
-    /// 2026-10-30, Kanyon: "you should be able to make any blocking more tight while
-    /// the block is active, but not less tight unless the partner unlocks it." Every
-    /// control above already mutates `rule` (and the matching has* flag) before
-    /// calling this - if the result loosens anything relative to lastGoodRule and
-    /// canEdit is false, it's reverted right back (UI snaps to where it was, with a
-    /// reason) instead of silently taking effect.
-    private func commit() {
-        rule.normalize()
-        // Newly added app: a brand-new app has nothing to loosen, and nothing is applied until Save.
-        if isPending { warning = nil; return }
-        if !canEdit && !appBlockRuleIsTighterOrEqual(from: lastGoodRule, to: rule) {
-            warning = "That loosens this app's rule. Ask your accountability partner for the usual 10 minutes first."
-            rule = lastGoodRule
-            syncTogglesToRule()
-            return
-        }
-        // 2026-11-28: a change that makes the rule stricter, while layer locking is on, asks first (the loosening case is
-        // handled above, or allowed because the person is currently unlocked). Cancel leaves the old rule in place.
-        if layerLocking && rule != lastGoodRule && appBlockRuleIsTighterOrEqual(from: lastGoodRule, to: rule) {
-            tightenPending = rule
-            rule = lastGoodRule
-            syncTogglesToRule()
-            showTighten = true
-            return
-        }
-        warning = nil
-        lastGoodRule = rule
-        onChange(rule)
-    }
-
-    /// Keeps the four progressive-disclosure toggles in sync after commit() reverts
-    /// `rule` - otherwise a toggle could keep reading "on" with a value the struct no
-    /// longer actually has, the exact stale-flag bug already fixed once in this file
-    /// (see the "Unlock at specific times" toggle's own 2026-10-12 comment below).
-    private func syncTogglesToRule() {
-        hasWindows = !rule.unlockWindows.isEmpty || draftWindows != nil
-        hasBudget = rule.budgetMinutes != nil
-        hasCooldown = rule.cooldownMinutes != nil
-        hasSessionLimit = rule.sessionLimitMinutes != nil
-        hasLocation = rule.location != nil || draftLocation != nil
     }
 }
 
