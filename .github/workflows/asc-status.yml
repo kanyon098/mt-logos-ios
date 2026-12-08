@@ -1,0 +1,52 @@
+name: TestFlight build status (read only, temporary)
+on:
+  push:
+    branches: [check/asc-status]
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask App Store Connect (GET requests only)
+        env:
+          KID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          ISS: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          PK: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+        run: |
+          cat > q.rb <<'EOF'
+          require 'openssl'; require 'base64'; require 'json'; require 'net/http'
+          b = ->(s) { Base64.urlsafe_encode64(s).delete('=') }
+          head = b.({alg: 'ES256', kid: ENV['KID'], typ: 'JWT'}.to_json) + '.' + b.({iss: ENV['ISS'], iat: Time.now.to_i, exp: Time.now.to_i + 600, aud: 'appstoreconnect-v1'}.to_json)
+          der = OpenSSL::PKey::EC.new(ENV['PK']).sign(OpenSSL::Digest.new('SHA256'), head)
+          sig = OpenSSL::ASN1.decode(der).value.map { |i| i.value.to_s(2).rjust(32, "\0".b) }.join
+          TOKEN = head + '.' + b.(sig)
+          def get(path)
+            u = URI('https://api.appstoreconnect.apple.com' + path)
+            r = Net::HTTP.start(u.host, 443, use_ssl: true) { |h| h.get(u.request_uri, 'Authorization' => 'Bearer ' + TOKEN) }
+            return JSON.parse(r.body) if r.code == '200'
+            puts "GET #{path.split('?')[0]} -> HTTP #{r.code}"; { 'data' => [] }
+          end
+          app = get('/v1/apps?filter%5BbundleId%5D=com.mtlogos.app')['data'][0] or abort 'app not found'
+          groups = get("/v1/apps/#{app['id']}/betaGroups?limit=50")['data']
+          groups.each do |g|
+            a = g['attributes']
+            testers = get("/v1/betaGroups/#{g['id']}/relationships/betaTesters?limit=200")['data'].size
+            ids = get("/v1/betaGroups/#{g['id']}/relationships/builds?limit=200")['data'].map { |x| x['id'] }
+            g['ids'] = ids
+            puts "RESULT group '#{a['name']}' internal=#{a['isInternalGroup']} allBuilds=#{a['hasAccessToAllBuilds']} testers=#{testers}"
+          end
+          %w[77 76].each do |n|
+            list = get("/v1/builds?filter%5Bapp%5D=#{app['id']}&filter%5Bversion%5D=#{n}&include=buildBetaDetail,preReleaseVersion")
+            list['data'].each do |bd|
+              a = bd['attributes']; inc = list['included'] || []
+              d = inc.find { |x| x['type'] == 'buildBetaDetails' && x['id'] == bd['id'] }
+              v = inc.find { |x| x['type'] == 'preReleaseVersions' }
+              puts "RESULT build #{v && v['attributes']['version']} (#{n}) processing=#{a['processingState']} expired=#{a['expired']} usesNonExemptEncryption=#{a['usesNonExemptEncryption'].inspect} uploaded=#{a['uploadedDate']}"
+              puts "RESULT build #{n} internal=#{d && d['attributes']['internalBuildState']} external=#{d && d['attributes']['externalBuildState']} autoNotify=#{d && d['attributes']['autoNotifyEnabled']}"
+              inside = groups.select { |g| g['attributes']['hasAccessToAllBuilds'] || g['ids'].include?(bd['id']) }.map { |g| g['attributes']['name'] }
+              puts "RESULT build #{n} available to groups: #{inside.inspect}"
+            end
+            puts "RESULT build #{n} not found yet" if list['data'].empty?
+          end
+          EOF
+          ruby q.rb
