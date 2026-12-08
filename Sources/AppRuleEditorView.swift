@@ -279,7 +279,7 @@ struct AppRuleEditView: View {
                             draftLocation = nil
                             lockIn(r, title: "Lock in: app \(d.allowInside ? "allowed" : "blocked") inside \(Self.radiusText(d.radiusMeters)) of this pin?")
                         }
-                        Button("Cancel", role: .cancel) { cancelDraft { draftLocation = nil; if rule.location == nil { hasLocation = false } } }
+                        Button("Cancel", role: .cancel) { cancelDraft { draftLocation = nil; if rule.location == nil { hasLocation = false }; refreshDistance() } }
                     }
                 }
             }
