@@ -21,8 +21,7 @@ jobs:
           APP=$(find dd/Build/Products -maxdepth 2 -name '*.app' | head -n1)
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl launch "$UDID" com.mtlogos.app
-          sleep 25; xcrun simctl io "$UDID" screenshot before.png
-          sleep 40; xcrun simctl io "$UDID" screenshot after.png
+          for k in 1 2 3 4 5 6; do sleep 9; xcrun simctl io "$UDID" screenshot shot$k.png; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
