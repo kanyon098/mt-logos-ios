@@ -141,6 +141,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         // userContentController is a live, mutable object, so registering a handler
         // on it after the webView exists still reaches every page it loads.
         webView.configuration.userContentController.add(self, name: "haptic")
+        // Clock and battery colour: the page says what is behind them (see "statusBar" below).
+        webView.configuration.userContentController.add(self, name: "statusBar")
         // Bridge for requestApnsToken() in mtλapp.html (the Notifications toggle,
         // when running inside this wrapped build) — see userContentController(_:
         // didReceive:) below and Push.swift's AppDelegate, which is where the
@@ -232,12 +234,23 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         return nil
     }
 
+    /* The app sets one status bar style itself (UIViewControllerBasedStatusBarAppearance is false), so white icons
+       stayed on light themes. Only the icons change: nothing is drawn over the status bar area. */
+    private func setStatusBar(darkIcons: Bool) {
+        UIApplication.shared.setStatusBarStyle(darkIcons ? .darkContent : .lightContent, animated: true)
+    }
+
+    // A new page (or the offline screen) starts from white icons until the page says otherwise.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        setStatusBar(darkIcons: false)
+    }
+
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { loadFailed = true }
+        if (error as NSError).code != NSURLErrorCancelled { loadFailed = true; setStatusBar(darkIcons: false) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as NSError).code != NSURLErrorCancelled { loadFailed = true }
+        if (error as NSError).code != NSURLErrorCancelled { loadFailed = true; setStatusBar(darkIcons: false) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -252,6 +265,10 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     // this wrapper, so this bridge is the only way to actually feel it on iPhone.
     func userContentController(_ userContentController: WKUserContentController,
                                 didReceive message: WKScriptMessage) {
+        if message.name == "statusBar" {
+            setStatusBar(darkIcons: (message.body as? String) == "dark")
+            return
+        }
         if message.name == "haptic" {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             return
