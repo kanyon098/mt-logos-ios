@@ -1,0 +1,31 @@
+name: statusbar probe (temporary, simulator only, no secrets)
+on:
+  push:
+    branches: [check/statusbar]
+jobs:
+  shot:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          LATEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n1)
+          sudo xcode-select -s "$LATEST/Contents/Developer"
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build for simulator, launch, screenshot before and after
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone 1[67]" | head -n1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+          xcodebuild build -project MtLogos.xcodeproj -scheme MtLogos -configuration Debug -destination "id=$UDID" -derivedDataPath dd CODE_SIGNING_ALLOWED=NO > build.log 2>&1 || { grep error: build.log; exit 1; }
+          APP=$(find dd/Build/Products -maxdepth 2 -name '*.app' | head -n1)
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.mtlogos.app
+          sleep 25; xcrun simctl io "$UDID" screenshot before.png
+          sleep 40; xcrun simctl io "$UDID" screenshot after.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: statusbar-shots
+          path: "*.png"
+          retention-days: 1

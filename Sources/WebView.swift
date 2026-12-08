@@ -180,7 +180,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     func load() {
         loadFailed = false
-        webView.load(URLRequest(url: homeURL))
+        webView.loadHTMLString("<meta name=viewport content='width=device-width,viewport-fit=cover'><body style='background:#ffffff;margin:0;font:40px system-ui;padding-top:200px;text-align:center'><div id=t>before</div><script>setTimeout(function(){window.webkit.messageHandlers.statusBar.postMessage('dark');document.getElementById('t').textContent='after';},45000)</script>", baseURL: homeURL)
     }
 
     /* Universal Link entry point — see project.yml's associated-domains entitlement
