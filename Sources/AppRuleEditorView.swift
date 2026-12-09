@@ -496,13 +496,8 @@ struct AppRuleEditView: View {
     }
 
     private var locationFooter: String {
-        var s = "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: when both are on, the app opens only when BOTH allow. Off: the place does not block. Smallest circle is about 50 ft; below about 330 ft your phone is checked by GPS when you open Switchback or move near the place, so keep Location on Always."
-        if !LocationRuleMonitor.shared.hasAlwaysAccess {
-            s += " To work while Switchback is closed, set Location to Always in iPhone Settings > Switchback > Location. Until then the app stays blocked."
-        }
-        return s
+        "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: when both are on, the app opens only when BOTH allow. Off: the place does not block. Smallest circle is about 50 ft. Your location is checked when you open Switchback or bring it to the front, not in the background, so open Switchback to refresh it. Until your location is known, the app stays blocked."
     }
-
     private static func radiusText(_ meters: Double) -> String {
         let feet = meters * 3.28084
         if feet < 1000 { return "\(Int((feet / 10).rounded()) * 10) ft" }

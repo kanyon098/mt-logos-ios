@@ -1,5 +1,4 @@
 import CoreLocation
-import CryptoKit
 import FamilyControls
 import Foundation
 import ManagedSettings
@@ -8,31 +7,21 @@ import ManagedSettings
    app". See LocationRule / AppBlockRule.locationAllows in AppBlockingRules.swift for the model and the combine rule
    (time rule AND location rule must both allow; unknown location stays blocked).
 
-   HOW IT IS ENFORCED: one geofence (CLCircularRegion) per app that has a location rule. iOS wakes this app in the
-   background when the phone enters or leaves a circle (needs "Always" location access; no paid service, no background
-   mode entry needed for region monitoring, iOS allows 20 regions per app). Each event stores inside/outside in the App
-   Group (read by the monitor extension too) and re-applies that app's shield right away. Apps whose location state is
-   unknown (permission off, nothing determined yet) stay shielded. Cooldown/session tiers are not re-evaluated here;
-   the time windows, the period budget and the clock-tamper flag are. */
+   2026-12-09 (build 78): NO background location. The "Always" request and the geofences (region monitoring) are gone, so iOS no longer
+   shows "Switchback has been using your location in the background". Location is read with "While Using" access only: one fix each time
+   Switchback opens or comes to the front, and when a rule is saved. Between those checks the last answer (inside or outside) is kept.
+   Apps whose location state is unknown (permission off, nothing determined yet) stay shielded. Saved rules are untouched.
+   Cooldown/session tiers are not re-evaluated here; the time windows, the period budget and the clock-tamper flag are. */
 final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     static let shared = LocationRuleMonitor()
 
     private let manager = CLLocationManager()
     private let store = ManagedSettingsStore()
-    private var askedAlways = false
 
     private override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest   // 2026-12-06: small zones (50 ft) need a sharp fix
-    }
-
-    /// True when iOS will deliver region events in the background (Always access).
-    var hasAlwaysAccess: Bool { manager.authorizationStatus == .authorizedAlways }
-
-    private func regionId(_ token: ApplicationToken) -> String {
-        let data = (try? JSONEncoder().encode(token)) ?? Data()
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Call after any rule change and at launch. Safe to call often.
@@ -45,55 +34,14 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         let rules = rulesStore.loadAll()
         let wanted = rules.filter { $0.value.location != nil }
         for (token, rule) in rules where rule.location == nil { rulesStore.setLocationInside(nil, for: token) }
-        guard CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else { return }
-        if !wanted.isEmpty, !askedAlways {
-            let s = manager.authorizationStatus
-            if s == .notDetermined || s == .authorizedWhenInUse { askedAlways = true; manager.requestAlwaysAuthorization() }
-        }
-        var wantedIds = Set<String>()
-        for (token, rule) in wanted {
-            guard let loc = rule.location else { continue }
-            let id = regionId(token)
-            wantedIds.insert(id)
-            let center = CLLocationCoordinate2D(latitude: loc.lat, longitude: loc.lng)
-            // 2026-12-02: an ALLOWED zone gets 50 m of slack so standing on the edge (or GPS being a little off) is allowed. A BLOCKED zone is never widened or narrowed.
-            let base = loc.allowInside ? loc.radiusMeters + 50 : loc.radiusMeters
-            let radius = min(max(base, 100), min(manager.maximumRegionMonitoringDistance, 20000))
-            if let existing = manager.monitoredRegions.first(where: { $0.identifier == id }) as? CLCircularRegion,
-               existing.center.latitude == center.latitude, existing.center.longitude == center.longitude, existing.radius == radius {
-                manager.requestState(for: existing)
-            } else {
-                let region = CLCircularRegion(center: center, radius: radius, identifier: id)
-                region.notifyOnEntry = true
-                region.notifyOnExit = true
-                manager.startMonitoring(for: region)
-                manager.requestState(for: region)
-            }
-        }
-        for r in manager.monitoredRegions where !wantedIds.contains(r.identifier) { manager.stopMonitoring(for: r) }
-        // 2026-12-02: also take ONE fresh fix now (the region callbacks can lag by minutes). Used only to say "inside" for allowed zones, below.
-        if !wanted.isEmpty, manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways { manager.requestLocation() }
+        // 2026-12-09: stop every geofence an older build registered, so nothing keeps using location in the background.
+        for r in manager.monitoredRegions { manager.stopMonitoring(for: r) }
+        guard !wanted.isEmpty else { return }
+        let s = manager.authorizationStatus
+        if s == .notDetermined { manager.requestWhenInUseAuthorization() }
+        if s == .authorizedWhenInUse || s == .authorizedAlways { manager.requestLocation() }
         for (token, _) in wanted { reconcile(token) }
     }
-
-    private func token(forRegion id: String) -> ApplicationToken? {
-        AppBlockingRulesStore.shared.loadAll().first(where: { $0.value.location != nil && regionId($0.key) == id })?.key
-    }
-
-    private func handle(_ region: CLRegion, inside: Bool?) {
-        guard let token = token(forRegion: region.identifier) else { return }
-        if let inside {
-            // 2026-12-06: a zone smaller than the 100 m wake-up ring is only "near" when the ring says inside: ask the GPS for the
-            // real answer (didUpdateLocations decides). Outside the ring is certain, so that is stored straight away.
-            if inside, AppBlockingRulesStore.shared.rule(for: token).location?.isSmall == true {
-                manager.requestLocation()
-            } else {
-                AppBlockingRulesStore.shared.setLocationInside(inside, for: token)
-            }
-        }
-        reconcile(token)
-    }
-
     /// Re-applies ONE app's shield from the current time rule AND location rule.
     private func reconcile(_ token: ApplicationToken) {
         let rulesStore = AppBlockingRulesStore.shared
@@ -123,16 +71,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
 
     // MARK: - CLLocationManagerDelegate
 
-    func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
-        switch state {
-        case .inside: handle(region, inside: true)
-        case .outside: handle(region, inside: false)
-        default: handle(region, inside: nil)
-        }
-    }
-
-    /// A fresh fix can only turn an ALLOWED zone to "inside" (distance within radius + GPS accuracy (capped at 100 m) + 25 m). It never changes a
-    /// blocked zone and never sets anything to "outside"; the region callbacks keep doing that. Layer locking is not involved.
+    /// One fresh fix decides inside or outside for every rule, both ways. Allowed zone: GPS error counts in the person's favour (same as unlock places).
+    /// Blocked zone: no slack, and when the fix is too rough to be sure we are outside, the zone counts as inside (the app stays blocked).
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
         // 2026-12-02: remember when and how exactly we last knew where the phone was (numbers only), so a later bug can be told apart from a stale fix.
@@ -142,29 +82,20 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         for (token, rule) in rulesStore.loadAll() {
             guard let l = rule.location else { continue }
             let d = fix.distance(from: CLLocation(latitude: l.lat, longitude: l.lng))
-            // 2026-12-06: a SMALL zone (under 100 m, down to 50 ft) is decided by the fix itself, both ways. Allowed zone: GPS
-            // error counts in the person's favor up to 50 m (same as unlock places); blocked zone: no slack.
-            if l.isSmall {
-                let inside = d <= l.radiusMeters + (l.allowInside ? min(max(fix.horizontalAccuracy, 0), 50) : 0)
-                if rulesStore.locationInside(for: token) != inside {
-                    rulesStore.setLocationInside(inside, for: token)
-                    changed = true
-                }
-                continue
+            let acc = max(fix.horizontalAccuracy, 0)
+            let inside: Bool
+            if l.allowInside {
+                let slack = l.isSmall ? min(acc, 50) : min(acc, 100) + 25
+                inside = d <= l.radiusMeters + slack
+            } else {
+                inside = (d - min(acc, 100)) <= l.radiusMeters
             }
-            guard l.allowInside else { continue }
-            let slack = min(max(fix.horizontalAccuracy, 0), 100) + 25
-            if d <= l.radiusMeters + slack, rulesStore.locationInside(for: token) != true {
-                rulesStore.setLocationInside(true, for: token)
+            if rulesStore.locationInside(for: token) != inside {
+                rulesStore.setLocationInside(inside, for: token)
                 changed = true
             }
         }
         if changed { ShieldReconciler.reconcile(store) }
-    }
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
-
-    // 2026-12-04: a region wake also re-checks the DNS guard (the app is awake in the background anyway).
-    func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) { handle(region, inside: true); AppBlocking.shared.checkDnsGuard() }
-    func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) { handle(region, inside: false); AppBlocking.shared.checkDnsGuard() }
+    }    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { syncNow() }
 }

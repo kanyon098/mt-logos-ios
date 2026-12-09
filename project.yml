@@ -61,10 +61,9 @@ targets:
         # on demand only (one fix at a time, right when something tries to unlock), so
         # "When In Use" is enough; no NSLocationAlwaysAndWhenInUseUsageDescription key,
         # since this app never asks for or uses background/continuous tracking.
-        NSLocationWhenInUseUsageDescription: "Switchback checks your location, only when you try to unlock blocking settings, against the places your accountability partner approved."
-        # 2026-11-26: per-app location rules (AppLocationRules.swift) use iOS region monitoring, which only works
-        # in the background with "Always" access. Only asked once a location rule is saved on an app. No new capability or entitlement.
-        NSLocationAlwaysAndWhenInUseUsageDescription: "Switchback uses your location in the background only to apply the location rules you set on specific apps (for example: this app is blocked, or allowed, inside a circle you choose). Your location stays on your phone."
+        NSLocationWhenInUseUsageDescription: "Switchback checks your location only while you use it: when you try to unlock blocking settings (against the places your accountability partner approved), and to apply the location rules you set on specific apps. It is never used in the background."
+        # 2026-12-09 (build 78): no NSLocationAlwaysAndWhenInUseUsageDescription and no background location. Per-app location rules read one
+        # While-Using fix when Switchback opens, so iOS no longer shows the 'using your location in the background' reminder.
         CFBundleIconName: AppIcon
     # Push Notifications capability — added 2026-09-24 for real APNs push (see
     # Push.swift / WebView.swift's "apnsRegister" handler / the APNs module in
@@ -317,7 +316,7 @@ targets:
         # 76 (2026-12-08): App rules screen saves nothing until Done; one lock question.
         # 75 (2026-12-08): App rules: pick place and times before locking; unlock windows under their switch.
         MARKETING_VERSION: "5.0.4"
-        CURRENT_PROJECT_VERSION: "77"
+        CURRENT_PROJECT_VERSION: "78"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"          # iPhone only
         DEVELOPMENT_TEAM: QKPAT27SX9          # Mt. Logos, LLC
@@ -453,7 +452,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.4"
-        CURRENT_PROJECT_VERSION: "77"
+        CURRENT_PROJECT_VERSION: "78"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -537,7 +536,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.4"
-        CURRENT_PROJECT_VERSION: "77"
+        CURRENT_PROJECT_VERSION: "78"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -574,7 +573,7 @@ targets:
         PRODUCT_NAME: "MtLogos Widget"
         # Must match the main target's version exactly (same rule as the other extensions).
         MARKETING_VERSION: "5.0.4"
-        CURRENT_PROJECT_VERSION: "77"
+        CURRENT_PROJECT_VERSION: "78"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
