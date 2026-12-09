@@ -550,11 +550,13 @@ enum WebDomainBlocker {
         let ownKept = Array(own.prefix(appleMax))
         var domains = Set(ownKept)
         var builtInLeftOut = 0
+        var leftover: [String] = []   // build 80: built-ins past the 50, tried in a SECOND named store (see below)
         if adult {
             let extra = BypassDomains.builtIn.filter { !domains.contains($0) }
             let kept = extra.prefix(max(0, appleMax - ownKept.count))
             domains.formUnion(kept)
             builtInLeftOut = extra.count - kept.count
+            leftover = Array(extra.dropFirst(kept.count))
         }
         group?.set(own.count - ownKept.count, forKey: userDroppedKey)
         group?.set(builtInLeftOut, forKey: builtInDroppedKey)
@@ -570,6 +572,17 @@ enum WebDomainBlocker {
         if !matches() {
             if carrierAuto { store.webContent.blockedByFilter = .auto(wd, except: []) }
             else { store.webContent.blockedByFilter = domains.isEmpty ? nil : .specific(wd) }
+        }
+        // Build 80 (UNCOMPILED, UNVERIFIED ON A DEVICE): Apple documents 50 for one list; it does not say whether a second named store adds more.
+        // Best effort, strengthen only: whatever did not fit goes to its own named store as another .auto list; the main store and lastApplyOk are
+        // untouched. Cleared when Block adult content is off or nothing is left over.
+        let ov = ManagedSettingsStore(named: ManagedSettingsStore.Name("mtlogos.webOverflow"))
+        if adult && !leftover.isEmpty {
+            var same = false
+            if case .auto(let cur, _)? = ov.webContent.blockedByFilter { same = Set(cur.compactMap { $0.domain }) == Set(leftover) }
+            if !same { ov.webContent.blockedByFilter = .auto(Set(leftover.map { WebDomain(domain: $0) }), except: []) }
+        } else if ov.webContent.blockedByFilter != nil {
+            ov.webContent.blockedByFilter = nil
         }
         group?.set(matches(), forKey: okKey)
     }

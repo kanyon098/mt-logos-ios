@@ -85,7 +85,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             let acc = max(fix.horizontalAccuracy, 0)
             let inside: Bool
             if l.allowInside {
-                let slack = l.isSmall ? min(acc, 50) : min(acc, 100) + 25
+                // build 80: a big allowed zone is never wider than the old 50 m ring (radius + 50) and also needs the fix to agree (acc + 25), exactly as before build 78
+                let slack = l.isSmall ? min(acc, 50) : min(50, min(acc, 100) + 25)
                 inside = d <= l.radiusMeters + slack
             } else {
                 inside = (d - min(acc, 100)) <= l.radiusMeters

@@ -328,6 +328,19 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             case "dnsSelected", "dnsGuardOn", "dnsGuardOff":
                 // 2026-12-03: also reports the DNS guard switch and whether browsers are really blocked now (store readback).
                 // The page decides who may turn the guard off (partner gate), same model as the clock switch.
+                // 2026-12-09 (build 80): turning the guard OFF while Block adult content is on asks the server first (fail closed). ON is always free.
+                if command == "dnsGuardOff" && DesiredProtection.adultContent {
+                    AppBlocking.shared.adultLoosenAllowed { ok in
+                        if ok { DnsGuard.setOn(false); DnsGuard.apply() }
+                        AppBlocking.shared.checkDnsGuard {
+                            DnsFilter.state { saved, enabled in
+                                let paused = DnsGuard.wanted && DnsGuard.applied
+                                AppDelegate.shared?.webView?.evaluateJavaScript("window.__dnsSelectedResult && window.__dnsSelectedResult(\(saved ? "true" : "false"), \(enabled ? "true" : "false"), \(DnsGuard.on ? "true" : "false"), \(paused ? "true" : "false"), \(WebDomainBlocker.screenTimeWebActive ? "true" : "false"), \((saved || (UserDefaults(suiteName: "group.com.mtlogos.app")?.bool(forKey: "mtlogos.dns.wasEnabled") ?? false)) ? "true" : "false"), \(WebDomainBlocker.userSitesDropped), \(WebDomainBlocker.builtInsDropped))")
+                            }
+                        }
+                    }
+                    return
+                }
                 if command != "dnsSelected" { DnsGuard.setOn(command == "dnsGuardOn"); DnsGuard.apply() }
                 AppBlocking.shared.checkDnsGuard {
                     DnsFilter.state { saved, enabled in

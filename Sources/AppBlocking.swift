@@ -309,11 +309,14 @@ final class AppBlocking {
     /// reports whether the web filter really applied (readback), not whether the DNS prompt was accepted.
     func setAdultContent(_ on: Bool, dnsToken: String?, completion: @escaping (Bool, String?) -> Void) {
         guard on else {
-            DesiredProtection.setAdultContent(false)
-            UserDefaults(suiteName: "group.com.mtlogos.app")?.set(false, forKey: "mtlogos.dns.wasEnabled")   // turned off on purpose: not an alert
-            DnsGuard.setDnsOff(false); DnsGuard.apply()   // adult content off: the DNS guard has nothing to guard
-            ShieldReconciler.reconcile(store)
-            DnsFilter.disable { _, _ in completion(true, nil) }
+            // 2026-12-09 (build 80, UNCOMPILED): the SERVER decides whether the adult filter may come off (partner approval and/or place, same rule as
+            // the page gate); the phone asks first and fails closed. Nothing below runs unless it says yes.
+            Task { @MainActor in
+                var verdict = await self.adultOffVerdict(atLocation: nil)
+                if verdict.needLocation { let here = await BlockLocation.shared.check(); verdict = await self.adultOffVerdict(atLocation: here.atLocation) }
+                guard verdict.allowed else { completion(false, verdict.message); return }
+                self.finishAdultOff(completion)
+            }
             return
         }
         DesiredProtection.setAdultContent(true)
@@ -328,6 +331,48 @@ final class AppBlocking {
             DnsFilter.enable(token: dnsToken) { _, _ in }   // extra layer, best effort, never decides the answer
             completion(applied, applied ? nil : "The filter could not be applied. Try again, or restart the app.")
         }
+    }
+
+    /// Same server gate for the DNS guard switch (turning the guard OFF is also a loosening of the adult block). Fail closed.
+    func adultLoosenAllowed(_ done: @escaping (Bool) -> Void) {
+        Task { @MainActor in
+            var v = await self.adultOffVerdict(atLocation: nil)
+            if v.needLocation { let here = await BlockLocation.shared.check(); v = await self.adultOffVerdict(atLocation: here.atLocation) }
+            done(v.allowed)
+        }
+    }
+
+    /// The actual turn-off, reached ONLY after the server said allowed (see setAdultContent).
+    private func finishAdultOff(_ completion: @escaping (Bool, String?) -> Void) {
+        DesiredProtection.setAdultContent(false)
+        UserDefaults(suiteName: "group.com.mtlogos.app")?.set(false, forKey: "mtlogos.dns.wasEnabled")   // turned off on purpose: not an alert
+        DnsGuard.setDnsOff(false); DnsGuard.apply()   // adult content off: the DNS guard has nothing to guard
+        ShieldReconciler.reconcile(store)
+        DnsFilter.disable { _, _ in completion(true, nil) }
+    }
+
+    /// Asks the server whether Block adult content may be turned off. Fail closed: no cookie, no network or a bad answer = not allowed.
+    private func adultOffVerdict(atLocation: Bool?) async -> (allowed: Bool, needLocation: Bool, message: String) {
+        let wait = "Could not check with your accountability setup. Connect to the internet and try again."
+        guard let url = URL(string: "https://mtlogos.com/api/blocking/adult-off-check") else { return (false, false, wait) }
+        let cookies: [HTTPCookie] = await withCheckedContinuation { c in
+            DispatchQueue.main.async { WKWebsiteDataStore.default().httpCookieStore.getAllCookies { c.resume(returning: $0) } }
+        }
+        guard let sid = cookies.first(where: { $0.name == "sid" && $0.domain.contains("mtlogos.com") }) else { return (false, false, wait) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("sid=\(sid.value)", forHTTPHeaderField: "Cookie")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = [:]
+        if let a = atLocation { body["atLocation"] = a }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (false, false, wait) }
+        if (obj["allowed"] as? Bool) == true { return (true, false, "") }
+        if (obj["needLocation"] as? Bool) == true { return (false, true, "") }
+        let why = (obj["reason"] as? String) == "place" ? "Go to one of your approved places, then try again." : "Ask your accountability partner to approve this first."
+        return (false, false, "Block adult content stays on. " + why)
     }
 
     /// True when the Screen Time web filter is on (and applied), or the DNS filter is active.
