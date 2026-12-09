@@ -96,6 +96,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             }
         }
         if changed { ShieldReconciler.reconcile(store) }
-    }    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { syncNow() }
 }
