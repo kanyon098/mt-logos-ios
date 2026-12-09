@@ -37,10 +37,17 @@ enum BypassDomains {
         "translate.goog", "translate.googleusercontent.com", "googleweblight.com", "cdn.ampproject.org",
     ]
 
+    /// 5) 2026-12-09 (build 79): the rest of Yandex, added at the END so no earlier entry moves or gets cut. Apple matches a domain and its sub-addresses,
+    ///    so yandex.az covers mail., images., passport. and sso.passport. under it. 13 entries: 37 + 13 = 50, exactly Apple's cap.
+    static let moreYandex: [String] = [
+        "yandex.co", "yandex.us", "nic.yandex", "yandex.az", "yandex.co.il", "yandex.com.ge", "yandex.md",
+        "yandex.tj", "yandex.uz", "yandex.ua", "dzen.ru", "yandexcloud.net", "yandex.cloud",
+    ]
+
     /// Everything, in priority order, without duplicates.
     static let builtIn: [String] = {
         var seen = Set<String>(), out: [String] = []
-        for d in weakSearch + webProxies + cachesAndArchives + translateAndAmp where seen.insert(d).inserted { out.append(d) }
+        for d in weakSearch + webProxies + cachesAndArchives + translateAndAmp + moreYandex where seen.insert(d).inserted { out.append(d) }
         return out
     }()
     static let builtInSet: Set<String> = Set(builtIn)
