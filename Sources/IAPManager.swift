@@ -34,7 +34,9 @@ import WebKit
 enum MtLogosProduct {
     static let monthly = "com.mtlogos.app.monthly"
     static let annual = "com.mtlogos.app.annual"
-    static let all: Set<String> = [monthly, annual]
+    /// One-time Pro for life (non-consumable). Shown only once the product exists in App Store Connect.
+    static let lifetime = "com.mtlogos.app.lifetime"
+    static let all: Set<String> = [monthly, annual, lifetime]
 }
 
 enum IAPError: Error {
@@ -161,6 +163,12 @@ final class IAPManager: NSObject, ObservableObject {
     /// entitlement that matches one of our two real products.
     func restorePurchases() async -> (originalTransactionId: String, productId: String)? {
         try? await AppStore.sync()
+        // A lifetime purchase wins over any subscription still running.
+        for await entitlement in Transaction.currentEntitlements {
+            if case .verified(let t) = entitlement, t.productID == MtLogosProduct.lifetime {
+                return (String(t.originalID), t.productID)
+            }
+        }
         for await entitlement in Transaction.currentEntitlements {
             guard case .verified(let transaction) = entitlement else { continue }
             guard MtLogosProduct.all.contains(transaction.productID) else { continue }
