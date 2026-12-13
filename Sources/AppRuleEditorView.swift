@@ -573,28 +573,54 @@ private struct RuleMapPicker: UIViewRepresentable {
 private struct DurationWheel: View {
     @Binding var minutes: Int
     let range: ClosedRange<Int>
+    // The wheels have their own state so that a clamped value can be pushed BACK to them: without it, scrolling to 10 h 30 m (clamped to 10 h) or
+    // to 0 m (clamped to the minimum) would leave the wheel showing a number that is not the one in the draft.
+    @State private var hours: Int
+    @State private var mins: Int
 
-    private func set(_ total: Int) { minutes = min(max(total, range.lowerBound), range.upperBound) }
+    init(minutes: Binding<Int>, range: ClosedRange<Int>) {
+        _minutes = minutes
+        self.range = range
+        _hours = State(initialValue: minutes.wrappedValue / 60)
+        _mins = State(initialValue: minutes.wrappedValue % 60)
+    }
+
+    private func picked(_ h: Int, _ m: Int) {
+        let v = min(max(h * 60 + m, range.lowerBound), range.upperBound)
+        if minutes != v { minutes = v }
+        show(v)
+    }
+
+    private func show(_ v: Int) {
+        if hours != v / 60 { hours = v / 60 }
+        if mins != v % 60 { mins = v % 60 }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
-            Picker("Hours", selection: Binding(get: { minutes / 60 }, set: { h in set(h * 60 + minutes % 60) })) {
+            Picker("Hours", selection: $hours) {
                 ForEach(0...(range.upperBound / 60), id: \.self) { h in Text("\(h) h").tag(h) }
             }
             .pickerStyle(.wheel)
             .frame(maxWidth: .infinity)
+            .compositingGroup()
             .clipped()
-            Picker("Minutes", selection: Binding(get: { minutes % 60 }, set: { m in set(minutes / 60 * 60 + m) })) {
+            .contentShape(Rectangle())
+            Picker("Minutes", selection: $mins) {
                 ForEach(0..<60, id: \.self) { m in Text("\(m) min").tag(m) }
             }
             .pickerStyle(.wheel)
             .frame(maxWidth: .infinity)
+            .compositingGroup()
             .clipped()
+            .contentShape(Rectangle())
         }
         .frame(height: 140)
+        .onChange(of: hours) { h in picked(h, mins) }
+        .onChange(of: mins) { m in picked(hours, m) }
+        .onChange(of: minutes) { v in show(v) }
     }
 }
-
 private struct TimeWindowRow: View {
     @Binding var window: TimeWindow
     let onChange: () -> Void
