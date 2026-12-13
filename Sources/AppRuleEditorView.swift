@@ -301,7 +301,7 @@ struct AppRuleEditView: View {
             }
             if rule.budgetMinutes != nil {
                 Section("Time budget") {
-                    Stepper("\(rule.budgetMinutes ?? 60) minutes", value: Binding(get: { rule.budgetMinutes ?? 60 }, set: { v in rule.budgetMinutes = v }), in: 5...600, step: 5)
+                    DurationWheel(minutes: Binding(get: { rule.budgetMinutes ?? 60 }, set: { v in rule.budgetMinutes = v }), range: 5...600)
                     Picker("Per", selection: Binding(get: { rule.budgetPeriod }, set: { p in rule.budgetPeriod = p })) {
                         Text("Day").tag(BudgetPeriod.day)
                         Text("Week").tag(BudgetPeriod.week)
@@ -321,7 +321,7 @@ struct AppRuleEditView: View {
         }
         if rule.cooldownMinutes != nil {
             Section("Cooldown") {
-                Stepper("\(rule.cooldownMinutes ?? 15) minutes between opens", value: Binding(get: { rule.cooldownMinutes ?? 15 }, set: { v in rule.cooldownMinutes = v }), in: 1...240, step: 1)
+                DurationWheel(minutes: Binding(get: { rule.cooldownMinutes ?? 15 }, set: { v in rule.cooldownMinutes = v }), range: 1...240)
             }
             Section(footer: Text("Locks the app automatically after this many minutes in one sitting, to break up long scrolling sessions.")) {
                 Toggle("Limit session length", isOn: Binding(
@@ -331,7 +331,7 @@ struct AppRuleEditView: View {
             }
             if rule.sessionLimitMinutes != nil {
                 Section("Session limit") {
-                    Stepper("\(rule.sessionLimitMinutes ?? 10) minutes per sitting", value: Binding(get: { rule.sessionLimitMinutes ?? 10 }, set: { v in rule.sessionLimitMinutes = v }), in: 1...120, step: 1)
+                    DurationWheel(minutes: Binding(get: { rule.sessionLimitMinutes ?? 10 }, set: { v in rule.sessionLimitMinutes = v }), range: 1...120)
                 }
             }
         }
@@ -565,6 +565,33 @@ private struct RuleMapPicker: UIViewRepresentable {
             r.lineWidth = 2
             return r
         }
+    }
+}
+
+/// Odometer-style length picker (build 82): scroll to the hours and minutes wanted. It only edits the draft; the editor's one Save (with its one
+/// lock question and, for a looser value, the same partner check as before) confirms the final number. The value is held inside `range`.
+private struct DurationWheel: View {
+    @Binding var minutes: Int
+    let range: ClosedRange<Int>
+
+    private func set(_ total: Int) { minutes = min(max(total, range.lowerBound), range.upperBound) }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Picker("Hours", selection: Binding(get: { minutes / 60 }, set: { h in set(h * 60 + minutes % 60) })) {
+                ForEach(0...(range.upperBound / 60), id: \.self) { h in Text("\(h) h").tag(h) }
+            }
+            .pickerStyle(.wheel)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            Picker("Minutes", selection: Binding(get: { minutes % 60 }, set: { m in set(minutes / 60 * 60 + m) })) {
+                ForEach(0..<60, id: \.self) { m in Text("\(m) min").tag(m) }
+            }
+            .pickerStyle(.wheel)
+            .frame(maxWidth: .infinity)
+            .clipped()
+        }
+        .frame(height: 140)
     }
 }
 
