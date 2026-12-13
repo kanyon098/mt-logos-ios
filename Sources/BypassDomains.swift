@@ -16,38 +16,38 @@ import Foundation
 ///   addresses whose main purpose is the bypass. Do not add general sites people use for work or school.
 /// - The Switchback DNS filter keeps its own server-side list (worker/gen-blocklist.js); this one is only for Screen Time.
 enum BypassDomains {
-    /// 1) Search engines with weak or no SafeSearch. Yandex first: its image search is the known loophole, and its cache
-    ///    (turbopages) and short links re-serve pages too.
-    static let weakSearch: [String] = [
-        "yandex.com", "yandex.ru", "yandex.net", "yandex.kz", "yandex.by", "yandex.com.tr", "ya.ru",
-        "yastatic.net", "yastat.net", "yadi.sk", "ya.cc", "turbopages.org", "xn--d1acpjx3f.xn--p1ai",
+    /// Build 81 (2026-12-12), Kanyon's split of Apple's 50-domain list: the main Screen Time list holds the 35 HIGHEST-RISK entries below
+    /// (these are first in `builtIn`) and the person keeps 15 slots for their own sites. If they have fewer than 15 own sites, the unused
+    /// slots are filled with the next entries of `rest` (never left empty). Entries that do not fit go to the best-effort overflow store
+    /// (WebDomainBlocker.apply), so no built-in is ever dropped from the list. ORDER IS RANK: edit it here, nothing else.
+    /// Apple matches a domain and its sub-addresses, so yandex.az covers mail., images., passport. and sso.passport. under it.
+    static let primary35: [String] = [
+        // Yandex (its image search is the known loophole): main names first, then each country site, then its own short names
+        "yandex.com", "yandex.ru", "ya.ru", "yandex.net", "yandex.com.tr", "yandex.kz", "yandex.by", "yandex.co", "yandex.us",
+        "yandex.uz", "yandex.ua", "yandex.az", "yandex.co.il", "yandex.com.ge", "yandex.md", "yandex.tj", "nic.yandex",
+        "dzen.ru", "turbopages.org", "xn--d1acpjx3f.xn--p1ai",
+        // Other search engines with weak or no SafeSearch
         "baidu.com", "sogou.com",
+        // Web proxies whose job is to open a page for you
+        "croxyproxy.com", "croxyproxy.rocks", "proxysite.com", "kproxy.com", "4everproxy.com", "proxyium.com", "hide.me",
+        "blockaway.net", "filterbypass.me",
+        // Archive and cache copies of pages
+        "archive.ph", "archive.today", "archive.is", "webcache.googleusercontent.com",
     ]
-    /// 2) Web proxies and "unblockers" whose job is to open a page for you.
-    static let webProxies: [String] = [
-        "croxyproxy.com", "croxyproxy.rocks", "proxysite.com", "hide.me", "kproxy.com", "4everproxy.com",
-        "proxyium.com", "hidemyass.com", "blockaway.net", "filterbypass.me", "vpnbook.com", "whoer.net",
+    /// Next in rank: fills the unused own-site slots first, then the overflow store.
+    static let rest: [String] = [
+        "hidemyass.com", "whoer.net", "vpnbook.com",                      // more proxies and "unblockers"
+        "yastatic.net", "yastat.net", "yadi.sk", "ya.cc",                  // Yandex static, disk and short-link hosts
+        "web.archive.org", "cachedview.nl",                                // more archive copies
+        "translate.goog", "translate.googleusercontent.com", "googleweblight.com", "cdn.ampproject.org",   // translate and AMP proxies
+        "yandexcloud.net", "yandex.cloud",                                 // Yandex cloud hosting
     ]
-    /// 3) Cache and archive copies of pages.
-    static let cachesAndArchives: [String] = [
-        "webcache.googleusercontent.com", "archive.ph", "archive.today", "archive.is", "cachedview.nl", "web.archive.org",
-    ]
-    /// 4) Translate and AMP proxies that re-serve a page from another address.
-    static let translateAndAmp: [String] = [
-        "translate.goog", "translate.googleusercontent.com", "googleweblight.com", "cdn.ampproject.org",
-    ]
+    static let reservedForOwn = 15
 
-    /// 5) 2026-12-09 (build 79): the rest of Yandex. Build 80: ranked right after the search engines (above proxies, archives, translate) so that when the 50 cap forces a cut the lowest-risk entries go first, never Yandex. Apple matches a domain and its sub-addresses,
-    ///    so yandex.az covers mail., images., passport. and sso.passport. under it. 11 entries, so the whole built-in list is exactly Apple's cap of 50 (yandexcloud.net and yandex.cloud, which are cloud hosting rather than a search loophole, are left to the DNS filter).
-    static let moreYandex: [String] = [
-        "yandex.co", "yandex.us", "nic.yandex", "yandex.az", "yandex.co.il", "yandex.com.ge", "yandex.md",
-        "yandex.tj", "yandex.uz", "yandex.ua", "dzen.ru",
-    ]
-
-    /// Everything, in priority order, without duplicates.
+    /// Everything, in rank order, without duplicates.
     static let builtIn: [String] = {
         var seen = Set<String>(), out: [String] = []
-        for d in weakSearch + moreYandex + webProxies + cachesAndArchives + translateAndAmp where seen.insert(d).inserted { out.append(d) }
+        for d in primary35 + rest where seen.insert(d).inserted { out.append(d) }
         return out
     }()
     static let builtInSet: Set<String> = Set(builtIn)

@@ -529,6 +529,10 @@ enum WebDomainBlocker {
     /// Apple's limit: 50 domains for the filter list. Source: Apple's WebContentSettings.FilterPolicy.all(except:) page says "up to 50 web
     /// domains"; the .auto page itself could not be fetched when this was written, so the limit is one constant here and the readback in
     /// apply() decides (lastApplyOk reads false if Apple stored fewer than asked).
+    /// Build 81: the 50 is split 35 built-in (BypassDomains.primary35, highest risk) + 15 for the person's own sites (BypassDomains.reservedForOwn).
+    /// The arithmetic below already gives exactly that: own sites go in first, built-ins fill what is left, so fewer than 15 own sites means more
+    /// built-ins (no slot is left empty), and more than 15 own sites means the lowest-ranked built-ins make room (own sites are never dropped
+    /// for a built-in). Built-ins that do not fit are tried in the overflow store, so none is ever removed from the list.
     static let appleMax = 50
     private static let userDroppedKey = "mtlogos.web.userDropped", builtInDroppedKey = "mtlogos.web.builtInDropped"
     /// How many of the person's own sites did not fit in the 50 (they are NOT blocked), and how many built-ins were left out to make room.
