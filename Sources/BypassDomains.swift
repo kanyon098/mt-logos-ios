@@ -36,7 +36,7 @@ enum BypassDomains {
     ]
     /// Next in rank: fills the unused own-site slots first, then the overflow store.
     static let rest: [String] = [
-        "hidemyass.com", "whoer.net", "vpnbook.com",                      // more proxies and "unblockers"
+        "hidemyass.com", "whoer.net", "vpnbook.com",                      // more proxies and unblockers
         "yastatic.net", "yastat.net", "yadi.sk", "ya.cc",                  // Yandex static, disk and short-link hosts
         "web.archive.org", "cachedview.nl",                                // more archive copies
         "translate.goog", "translate.googleusercontent.com", "googleweblight.com", "cdn.ampproject.org",   // translate and AMP proxies
