@@ -408,9 +408,11 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 AppBlocking.shared.presentRuleEditor(from: vc, canEdit: requestCanEdit, layerLocking: requestLayerLocking) { ok in
                     AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingResult && window.__appBlockingResult(\(ok ? "true" : "false"), 0, null)")
                 }
-            case "clear":
-                AppBlocking.shared.clear { ok in
-                    AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingResult && window.__appBlockingResult(\(ok ? "true" : "false"), 0, null)")
+            // 2026-12-13: "clear" (old pages) now pauses too, so nothing can erase the saved blocks.
+            case "clear", "pause", "resume":
+                AppBlocking.shared.setPaused(command != "resume") { ok, errorMessage in
+                    let errArg = errorMessage == nil ? "null" : jsStringLiteral(errorMessage!)
+                    AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingResult && window.__appBlockingResult(\(ok ? "true" : "false"), 0, \(errArg))")
                 }
             // One-tap App Store block (2026-10-11) — a separate, simpler mechanism from
             // the picker-based commands above, see AppBlocking.swift's
@@ -518,7 +520,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
                 // today — pickApps/editRules present a real, human-timescale system
                 // sheet, and this status read fires on every App Blocking tab render.
                 let (isActive, count) = AppBlocking.shared.status()
-                AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingStatusResult && window.__appBlockingStatusResult(\(isActive ? "true" : "false"), \(count))")
+                AppDelegate.shared?.webView?.evaluateJavaScript("window.__appBlockingStatusResult && window.__appBlockingStatusResult(\(isActive ? "true" : "false"), \(count), \(AppBlockingPause.on ? "true" : "false"))")
             }
             return
         }

@@ -92,6 +92,7 @@ class MonitorExtension: DeviceActivityMonitor {
     }
 
     private func shield(_ token: ApplicationToken) {
+        if AppBlockingPause.on { return }   // 2026-12-13: app blocking is turned off (saved); the time limit is still recorded
         var apps = store.shield.applications ?? []
         apps.insert(token)
         store.shield.applications = apps

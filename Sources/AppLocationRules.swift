@@ -46,7 +46,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     private func reconcile(_ token: ApplicationToken) {
         let rulesStore = AppBlockingRulesStore.shared
         let rule = rulesStore.rule(for: token)
-        guard rule.location != nil else { return }
+        guard rule.location != nil, !AppBlockingPause.on else { return }
         var apps = store.shield.applications ?? []
         // 2026-12-06: Full block wins over everything (a place kept under it must not lift the shield).
         if !rule.isFullyBlocked && rule.locationAllows(inside: rulesStore.locationInside(for: token)) && timeAllowsNow(rule, token) {

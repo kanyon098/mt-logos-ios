@@ -297,6 +297,7 @@ final class AppBlocking {
     /// is still in force today without the user re-opening the picker.
     func reapplySavedShield() {
         ClockIntegrityGuard.checkAndRecord()
+        recoverClearedSelection()
         let selection = loadSelection()
         applyShield(selection)
         LocationRuleMonitor.shared.sync()   // 2026-11-26: re-lift any app whose location rule currently allows it
@@ -556,6 +557,12 @@ final class AppBlocking {
     }
 
     private func applyShield(_ selection: FamilyActivitySelection) {
+        if AppBlockingPause.on {
+            store.shield.applications = nil
+            store.shield.applicationCategories = nil
+            ShieldReconciler.reconcile(store)   // keeps the person's own website list blocked
+            return
+        }
         let pending = loadPending()
         let shielded = selection.applicationTokens.filter { !pending.contains(tokenB64($0)) }
         // 2026-12-01: an app WITH a rule keeps its current shield state here (the reconcile call below decides it from the rule),
@@ -765,7 +772,7 @@ final class AppBlocking {
 
         var apps = store.shield.applications ?? []
         apps.insert(token)
-        store.shield.applications = apps
+        if !AppBlockingPause.on { store.shield.applications = apps }
 
         guard !rule.isFullyBlocked else { return }
 
@@ -802,21 +809,43 @@ final class AppBlocking {
         try? center.startMonitoring(activityName("budget", token: token), during: span, events: events)
     }
 
-    /// Removes the shield entirely and forgets the saved selection — a real, working
-    /// "turn it off" path, same honest limit as DnsFilter.disable(): this is the
-    /// accountability-via-honesty model throughout the app, not a tamper-proof lock.
-    func clear(completion: @escaping (Bool) -> Void) {
-        store.shield.applications = nil
-        store.shield.applicationCategories = nil
-        WebDomainBlocker.apply(CustomSites.hosts, adult: DesiredProtection.adultContent, store)   // only the app-rule websites go
-        UserDefaults.standard.removeObject(forKey: defaultsKey)
-        UserDefaults.standard.removeObject(forKey: pendingKey)
-        completion(true)
+    /// 2026-12-13 (UNCOMPILED), Kanyon: turning app blocking off must disable, never delete. Pausing loosens, so it asks the
+    /// same partner / place gate as the rule editor (fails closed). Turning back on only tightens, so it needs no gate.
+    func setPaused(_ paused: Bool, completion: @escaping (Bool, String?) -> Void) {
+        if paused {
+            askUnlockNow { [weak self] ok in
+                guard let self else { return }
+                guard ok else { completion(false, "App blocking stays on. Get your partner's approval (or be at an approved place) first."); return }
+                AppBlockingPause.set(true)
+                self.applyShield(self.loadSelection())
+                completion(true, nil)
+            }
+            return
+        }
+        Task { @MainActor in
+            guard await ensureAuthorized() else { completion(false, "Screen Time permission was not granted."); return }
+            AppBlockingPause.set(false)
+            reapplySavedShield()
+            completion(true, nil)
+        }
+    }
+
+    /// Older builds' "turn off entirely" removed the selection key but left the rules, which are keyed by the same app tokens.
+    /// Put those apps back on the list. Only when the key is missing: an empty list saved by the picker is left alone.
+    /// Apps that never had a rule, and picked categories, cannot be recovered.
+    private func recoverClearedSelection() {
+        guard UserDefaults.standard.data(forKey: defaultsKey) == nil else { return }
+        let rules = AppBlockingRulesStore.shared.loadAll()
+        guard !rules.isEmpty else { return }
+        var selection = FamilyActivitySelection()
+        selection.applicationTokens = Set(rules.keys)
+        saveSelection(selection)
     }
 
     /// (isActive, count) — count is apps + categories selected, not resolvable to names
     /// (see the opaque-token note above), just enough for the page to show "N blocked."
     func status() -> (Bool, Int) {
+        recoverClearedSelection()
         let selection = loadSelection()
         let count = selection.applicationTokens.count + selection.categoryTokens.count
         return (count > 0, count)

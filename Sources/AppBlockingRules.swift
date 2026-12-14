@@ -475,16 +475,26 @@ struct ClockIntegrityGuard {
 /// every rule save, and on every monitor extension wake. It lifts ONLY when every condition allows (not
 /// fully blocked, no clock-tamper flag, inside a window, location allows or no location rule, this period's
 /// budget/session threshold not fired, cooldown elapsed). Anything else shields.
+/// 2026-12-13 (UNCOMPILED): "Turn off app blocking" only PAUSES. The saved apps, pending marks and rules are never touched.
+/// In the App Group so the monitor extension sees it too. The DNS guard and every adult / website-list block ignore it.
+enum AppBlockingPause {
+    private static var group: UserDefaults? { UserDefaults(suiteName: "group.com.mtlogos.app") }
+    static var on: Bool { group?.bool(forKey: "mtlogos.appBlockingPaused") ?? false }
+    static func set(_ v: Bool) { group?.set(v, forKey: "mtlogos.appBlockingPaused") }
+}
+
 enum ShieldReconciler {
     static func reconcile(_ store: ManagedSettingsStore = ManagedSettingsStore(), now: Date = Date()) {
         let rulesStore = AppBlockingRulesStore.shared
         let tampered = ClockIntegrityGuard.wasTamperedRecently()
         let c = Calendar.current.dateComponents([.hour, .minute], from: now)
         let minuteOfDay = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        let paused = AppBlockingPause.on
         var apps = store.shield.applications ?? []
         let before = apps
+        if paused { apps = []; store.shield.applicationCategories = nil }
         var reasonCounts: [String: Int] = [:]
-        for (token, rule) in rulesStore.loadAll() {
+        for (token, rule) in rulesStore.loadAll() where !paused {
             // 2026-12-02: ONE pure decision (RuleDecision) shared with the editor's "why is this blocked" line and mirrored by the offline tests.
             let limitFired = rulesStore.thresholdFiredPeriodKey(for: token).map { $0 == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod, at: now) } ?? false
             let reason = RuleDecision.evaluate(rule, minuteOfDay: minuteOfDay, locationInside: rulesStore.locationInside(for: token), tampered: tampered, limitFired: limitFired)
