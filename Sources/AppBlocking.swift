@@ -504,7 +504,7 @@ final class AppBlocking {
     func restoreScreenTime() {
         Task { @MainActor in
             _ = await ensureAuthorized()
-            ShieldReconciler.reconcile(store)
+            reapplySavedShield()   // 2026-12-13: revoking access drops every shield; put back apps AND categories (respects pause)
             reapplyDeletionBlock()
             ScreenTimeWatch.check(store)
         }
@@ -845,7 +845,6 @@ final class AppBlocking {
     /// (isActive, count) — count is apps + categories selected, not resolvable to names
     /// (see the opaque-token note above), just enough for the page to show "N blocked."
     func status() -> (Bool, Int) {
-        recoverClearedSelection()
         let selection = loadSelection()
         let count = selection.applicationTokens.count + selection.categoryTokens.count
         return (count > 0, count)

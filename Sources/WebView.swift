@@ -501,6 +501,7 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
             case "connectScreenTime":
                 Task { @MainActor in
                     let ok = await AppBlocking.shared.ensureAuthorized()
+                    if ok { AppBlocking.shared.reapplySavedShield() }
                     _ = try? await AppDelegate.shared?.webView?.evaluateJavaScript("window.__screenTimeConnectStatus && window.__screenTimeConnectStatus(\(ok ? "true" : "false"))")
                 }
             case "screenTimeStatus":
