@@ -641,7 +641,10 @@ final class AppBlocking {
                         .filter { !pendingBefore.contains(self.tokenB64($0)) }
                     // Newly picked apps are ADDED only: pending, no shield until confirmed in the editor.
                     let newlyAdded = pickerResult.applicationTokens.subtracting(oldSelection.applicationTokens)
-                    var pendingNow = pendingBefore.union(newlyAdded.map { self.tokenB64($0) })
+                    // 2026-12-13: an app that still has a saved rule (list erased earlier) is not new: a pending save would replace
+                    // that rule without the tighter-or-equal check.
+                    let ruled = AppBlockingRulesStore.shared.loadAll()
+                    var pendingNow = pendingBefore.union(newlyAdded.filter { ruled[$0] == nil }.map { self.tokenB64($0) })
                     let removedCats = oldSelection.categoryTokens.subtracting(pickerResult.categoryTokens)
                     let blockedRemoval = !canEdit && (!removedApps.isEmpty || !removedCats.isEmpty)
                     if blockedRemoval {
