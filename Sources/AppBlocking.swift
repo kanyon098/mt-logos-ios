@@ -383,7 +383,7 @@ final class AppBlocking {
     }
 
     func reconcileShields() {
-        syncCustomSites(); ShieldReconciler.reconcile(store); reapplyDeletionBlock()
+        syncCustomSites(); ShieldReconciler.reconcile(store); reapplyAppStoreBlock(); reapplyDeletionBlock()
         LocationRuleMonitor.shared.sync()   // 2026-12-02: re-check the location on every foreground, not only at launch
         ScreenTimeWatch.check(store)
         reportScreenTimeLostIfStillLost()
@@ -505,6 +505,7 @@ final class AppBlocking {
         Task { @MainActor in
             _ = await ensureAuthorized()
             reapplySavedShield()   // 2026-12-13: revoking access drops every shield; put back apps AND categories (respects pause)
+            reapplyAppStoreBlock()
             reapplyDeletionBlock()
             ScreenTimeWatch.check(store)
         }
