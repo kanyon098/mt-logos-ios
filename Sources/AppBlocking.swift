@@ -284,9 +284,9 @@ final class AppBlocking {
     private func loadSelection() -> FamilyActivitySelection {
         var selection = UserDefaults.standard.data(forKey: defaultsKey)
             .flatMap { try? JSONDecoder().decode(FamilyActivitySelection.self, from: $0) } ?? FamilyActivitySelection()
-        // 2026-12-19 (UNCOMPILED): rules are enforced even with an empty list, so list those apps. Otherwise the page says
+        // 2026-12-19 (UNCOMPILED): rules are enforced even for an app missing from the list, so list those apps. Otherwise the page says
         // "Not set up" over a blocked app, the rules cannot be opened, and an empty picker Done drops every rule.
-        if selection.applicationTokens.isEmpty { selection.applicationTokens = Set(AppBlockingRulesStore.shared.loadAll().keys) }
+        selection.applicationTokens.formUnion(AppBlockingRulesStore.shared.loadAll().keys)
         return selection
     }
 
