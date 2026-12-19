@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Mt. Logos LLC. All rights reserved.
 import FamilyControls
 import Foundation
 // ApplicationToken (used throughout this file as a dictionary key) is actually defined

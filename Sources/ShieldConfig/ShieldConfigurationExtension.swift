@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Mt. Logos LLC. All rights reserved.
 import ManagedSettings
 import ManagedSettingsUI
 import UIKit

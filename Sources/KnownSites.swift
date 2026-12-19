@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Mt. Logos LLC. All rights reserved.
 import Foundation
 
 /// Curated "known sites" (2026-11-29). iOS gives the app only opaque tokens for apps, so the app can never tell that a

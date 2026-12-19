@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Mt. Logos LLC. All rights reserved.
 import Foundation
 
 /// Built-in "bypass" domains (2026-12-07, UNCOMPILED until CI builds it). ONE FILE ON PURPOSE: to add or remove a domain, edit

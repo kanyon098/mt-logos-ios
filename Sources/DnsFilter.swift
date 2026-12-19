@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Mt. Logos LLC. All rights reserved.
 import NetworkExtension
 
 /* Content blocking (2026-10-08) — see worker/src/index.js's "/dns-query" route for
