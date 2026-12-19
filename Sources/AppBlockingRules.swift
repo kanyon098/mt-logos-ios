@@ -744,7 +744,8 @@ enum RuleDecision {
             if locationInside == nil { return .unknownPlace }
             return loc.allowInside ? .outsidePlace : .inBlockedPlace
         }
-        if limitFired { return .limitReached }
+        // 2026-12-19 (UNCOMPILED): a used-up mark only counts while the rule still has a time limit, so turning the limit off really lifts it.
+        if limitFired && rule.budgetMinutes != nil { return .limitReached }
         return .allowed
     }
     static func text(_ r: RuleBlockReason) -> String {

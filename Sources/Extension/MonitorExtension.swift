@@ -78,6 +78,8 @@ class MonitorExtension: DeviceActivityMonitor {
         super.eventDidReachThreshold(event, activity: activity)
         DesiredProtection.reapply(store)
         guard let (token, _) = Self.decode(activity) else { return }
+        // 2026-12-19 (UNCOMPILED): a leftover schedule for an app whose rule no longer has a time limit does nothing.
+        guard AppBlockingRulesStore.shared.rule(for: token).budgetMinutes != nil else { return }
         // Budget exhausted (tier 2) or session limit hit (tier 4) — either way, the
         // right response is the same: shield now. Budget naturally re-opens at the next
         // scheduled interval; a session-limited app only re-opens once cooldown has
