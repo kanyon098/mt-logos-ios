@@ -550,7 +550,10 @@ final class AppBlocking {
        update are never pending, so existing blocks are untouched. */
     private let pendingKey = "mtlogos.appBlockingPendingTokens"
     func loadPending() -> Set<String> {
+        // 2026-12-19: an app with a saved rule is never pending (build 77 could mark a re-picked one). Pending would let its rule
+        // be replaced, or the app dropped, without the loosening check.
         Set(UserDefaults.standard.stringArray(forKey: pendingKey) ?? [])
+            .subtracting(AppBlockingRulesStore.shared.loadAll().keys.map { tokenB64($0) })
     }
     private func savePending(_ s: Set<String>) {
         UserDefaults.standard.set(Array(s), forKey: pendingKey)

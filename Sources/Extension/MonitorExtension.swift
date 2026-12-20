@@ -120,8 +120,7 @@ class MonitorExtension: DeviceActivityMonitor {
         // already-earned budget/session shield, since nothing here checked whether
         // THIS period's threshold had already fired — see thresholdFiredPeriodKey's
         // own comment for the real bug this closes.
-        if let firedKey = AppBlockingRulesStore.shared.thresholdFiredPeriodKey(for: token),
-           firedKey == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod) {
+        if rule.budgetMinutes != nil, AppBlockingRulesStore.shared.limitStillFired(for: token) {
             return
         }
         if let cooldown = rule.cooldownMinutes,

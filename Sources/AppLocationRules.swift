@@ -63,8 +63,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         if ClockIntegrityGuard.wasTamperedRecently() { return false }
         if rule.unlockWindows.isEmpty { return true }
         let rulesStore = AppBlockingRulesStore.shared
-        if rule.budgetMinutes != nil, let fired = rulesStore.thresholdFiredPeriodKey(for: token),
-           fired == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod) { return false }
+        if rule.budgetMinutes != nil, rulesStore.limitStillFired(for: token) { return false }
         let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
         let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
         return rule.unlockWindows.contains { $0.contains(minuteOfDay: m) }

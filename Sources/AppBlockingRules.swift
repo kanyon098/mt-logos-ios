@@ -317,6 +317,8 @@ final class AppBlockingRulesStore {
     }
 
     func setThresholdFiredPeriodKey(_ key: String, for token: ApplicationToken) {
+        // 2026-12-19: a later day mark must not shorten a used-up week mark that is still running.
+        if thresholdFiredPeriodKey(for: token) == AppBlockingRulesStore.periodKey(for: .week) { return }
         defaults?.set(key, forKey: "mtlogos.thresholdFired." + tokenKey(token))
     }
 
@@ -335,6 +337,13 @@ final class AppBlockingRulesStore {
             let c = cal.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
             return "w\(c.yearForWeekOfYear ?? 0)-\(c.weekOfYear ?? 0)"
         }
+    }
+
+    /// 2026-12-19: a used-up mark holds until ITS OWN day or week ends, whatever the rule says now. Comparing only with the
+    /// rule's current period let a Day/Week switch (which needs no approval when it is stricter) lift a used-up limit.
+    func limitStillFired(for token: ApplicationToken, at date: Date = Date()) -> Bool {
+        guard let fired = thresholdFiredPeriodKey(for: token) else { return false }
+        return fired == AppBlockingRulesStore.periodKey(for: .day, at: date) || fired == AppBlockingRulesStore.periodKey(for: .week, at: date)
     }
 
     private func tokenKey(_ token: ApplicationToken) -> String {
@@ -497,7 +506,7 @@ enum ShieldReconciler {
         var reasonCounts: [String: Int] = [:]
         for (token, rule) in rulesStore.loadAll() where !paused {
             // 2026-12-02: ONE pure decision (RuleDecision) shared with the editor's "why is this blocked" line and mirrored by the offline tests.
-            let limitFired = rulesStore.thresholdFiredPeriodKey(for: token).map { $0 == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod, at: now) } ?? false
+            let limitFired = rulesStore.limitStillFired(for: token, at: now)
             let reason = RuleDecision.evaluate(rule, minuteOfDay: minuteOfDay, locationInside: rulesStore.locationInside(for: token), tampered: tampered, limitFired: limitFired)
             reasonCounts[reason.rawValue, default: 0] += 1
             let allowed = (reason == .allowed)
@@ -764,7 +773,7 @@ enum RuleDecision {
     static func nowReason(token: ApplicationToken, rule: AppBlockRule, now: Date = Date()) -> RuleBlockReason {
         let rs = AppBlockingRulesStore.shared
         let c = Calendar.current.dateComponents([.hour, .minute], from: now)
-        let limitFired = rs.thresholdFiredPeriodKey(for: token).map { $0 == AppBlockingRulesStore.periodKey(for: rule.budgetPeriod, at: now) } ?? false
+        let limitFired = rs.limitStillFired(for: token, at: now)
         return evaluate(rule, minuteOfDay: (c.hour ?? 0) * 60 + (c.minute ?? 0), locationInside: rs.locationInside(for: token), tampered: ClockIntegrityGuard.wasTamperedRecently(), limitFired: limitFired)
     }
 }
