@@ -122,7 +122,11 @@ final class AppBlocking {
         let actual = forDeletion
             ? (store.application.denyAppRemoval ?? false)
             : (store.application.blockedApplications?.contains(where: { $0.bundleIdentifier == appStoreBundleID }) ?? false)
-        return "web=1 lost=\(ScreenTimeWatch.lost ? 1 : 0) flag=\(flag ? 1 : 0) wanted=\(DesiredProtection.deletionBlocked ? 1 : 0) actual=\(actual ? 1 : 0) auth=\(auth)"
+        // 2026-12-22 (UNCOMPILED): read the live state, not the saved flag. The saved flag can be set by the monitor extension or by an early
+        // launch read and stay stale until the next foreground, which showed a false "Screen Time access is off" on the Blocking tab.
+        // check() writes only the App Group flags (no network), the same call reconcileShields() already makes.
+        let lostNow = ScreenTimeWatch.check(store)
+        return "web=1 lost=\(lostNow ? 1 : 0) flag=\(flag ? 1 : 0) wanted=\(DesiredProtection.deletionBlocked ? 1 : 0) actual=\(actual ? 1 : 0) auth=\(auth)"
     }
 
     /// True only when the person has explicitly turned Screen Time access off (not merely "not settled yet").
