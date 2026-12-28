@@ -40,8 +40,9 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     /// True when iOS will deliver region events while Switchback is closed (Always access).
     var hasAlwaysAccess: Bool { manager.authorizationStatus == .authorizedAlways }
 
-    private func regionId(_ token: ApplicationToken) -> String {
-        let data = (try? JSONEncoder().encode(token)) ?? Data()
+    /// nil when the token cannot be encoded: that rule gets no ring (never a shared id), and the GPS fix still decides it.
+    private func regionId(_ token: ApplicationToken) -> String? {
+        guard let data = try? JSONEncoder().encode(token), !data.isEmpty else { return nil }
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -64,22 +65,25 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         }
         if CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) {
             // iOS watches at most 20 rings per app. With more location rules, ring the 20 nearest the last known fix (no fix: a stable
-            // order by ring id). The rest are still decided by the fix taken each time Switchback opens; until then they stay as last known.
+            // order by ring id). The rest have no wake-up, so their last answer is cleared (unknown = blocked) until the next fix decides them.
             let here = manager.location
             func edge(_ l: LocationRule) -> Double {
                 guard let here else { return 0 }
                 return here.distance(from: CLLocation(latitude: l.lat, longitude: l.lng)) - l.radiusMeters
             }
-            let ordered = wanted.compactMap { (t, r) in r.location.map { (token: t, loc: $0, id: regionId(t)) } }
-                .sorted { a, b in edge(a.loc) != edge(b.loc) ? edge(a.loc) < edge(b.loc) : a.id < b.id }
+            var ordered: [(token: ApplicationToken, loc: LocationRule, id: String)] = []
+            for (t, r) in wanted {
+                guard let loc = r.location, let id = regionId(t) else { continue }
+                ordered.append((token: t, loc: loc, id: id))
+            }
+            ordered.sort { a, b in edge(a.loc) != edge(b.loc) ? edge(a.loc) < edge(b.loc) : a.id < b.id }
             let chosen = Array(ordered.prefix(Self.maxRings))
             wantedIds = Set(chosen.map { $0.id })
+            for item in ordered.dropFirst(Self.maxRings) { rulesStore.setLocationInside(nil, for: item.token) }
             // Stop the rings that are no longer wanted BEFORE starting new ones, so a full set of 20 never blocks a new ring.
             for r in manager.monitoredRegions where !wantedIds.contains(r.identifier) { manager.stopMonitoring(for: r) }
             for item in chosen {
-                let token = item.token, loc = item.loc
-                let id = regionId(token)
-                wantedIds.insert(id)
+                let loc = item.loc, id = item.id
                 let center = CLLocationCoordinate2D(latitude: loc.lat, longitude: loc.lng)
                 // An ALLOWED zone's ring gets 50 m of slack (same as before build 78); a BLOCKED zone's ring is never widened.
                 let base = loc.allowInside ? loc.radiusMeters + 50 : loc.radiusMeters
@@ -114,7 +118,9 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     private func handle(_ region: CLRegion, inside: Bool?) {
         guard let token = token(forRegion: region.identifier) else { return }
         if let inside {
-            if inside, AppBlockingRulesStore.shared.rule(for: token).location?.isSmall == true {
+            if inside, let loc = AppBlockingRulesStore.shared.rule(for: token).location, loc.isSmall {
+                // A small BLOCKED zone counts as inside (blocked) right away; the fix can only lift it. A small allowed zone waits for the fix.
+                if !loc.allowInside { AppBlockingRulesStore.shared.setLocationInside(true, for: token) }
                 manager.requestLocation()
             } else {
                 AppBlockingRulesStore.shared.setLocationInside(inside, for: token)
@@ -185,6 +191,11 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     }
     func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
         UserDefaults(suiteName: "group.com.mtlogos.app")?.set("ringFail code=\((error as NSError).code) rings=\(manager.monitoredRegions.count) t=\(Int(Date().timeIntervalSince1970))", forKey: "mtlogos.loc.lastRingFail")
+        // No ring means no wake-up: forget the last answer (unknown = blocked) until a fix decides it.
+        if let region, let token = token(forRegion: region.identifier) {
+            AppBlockingRulesStore.shared.setLocationInside(nil, for: token)
+            reconcile(token)
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
