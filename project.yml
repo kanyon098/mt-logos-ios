@@ -63,7 +63,7 @@ targets:
         # 2026-12-09 (build 78) removed the Always key and the geofences (Kanyon wanted iOS's "using your location in the background"
         # reminder gone). 2026-12-27 they are BACK (Kanyon: a location lock must apply without opening the app): per-app location
         # rules use region monitoring (AppLocationRules.swift), which needs Always. No "location" entry in UIBackgroundModes: region
-        # monitoring does not need one. Wording below is a DRAFT for Kanyon (Apple-facing text).
+        # monitoring does not need one. Wording below approved by Kanyon 2026-12-27 (Apple-facing text).
         NSLocationWhenInUseUsageDescription: "Switchback checks your location when you try to unlock blocking settings (against the places your accountability partner approved) and to apply the location rules you set on specific apps."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Switchback uses your location in the background only to apply the location rules you set on specific apps, so an app is blocked or allowed when you arrive at or leave a place you chose, even while Switchback is closed. These locations stay on your iPhone."
         CFBundleIconName: AppIcon
@@ -317,8 +317,9 @@ targets:
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         # 76 (2026-12-08): App rules screen saves nothing until Done; one lock question.
         # 75 (2026-12-08): App rules: pick place and times before locking; unlock windows under their switch.
+        # 85 (2026-12-27): location rules apply with Switchback closed (Always + geofences back, 20-ring cap); Blocking status reads live Screen Time state.
         MARKETING_VERSION: "5.0.5"
-        CURRENT_PROJECT_VERSION: "84"
+        CURRENT_PROJECT_VERSION: "85"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"          # iPhone only
         DEVELOPMENT_TEAM: QKPAT27SX9          # Mt. Logos, LLC
@@ -454,7 +455,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.5"
-        CURRENT_PROJECT_VERSION: "84"
+        CURRENT_PROJECT_VERSION: "85"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -538,7 +539,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.5"
-        CURRENT_PROJECT_VERSION: "84"
+        CURRENT_PROJECT_VERSION: "85"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -575,7 +576,7 @@ targets:
         PRODUCT_NAME: "MtLogos Widget"
         # Must match the main target's version exactly (same rule as the other extensions).
         MARKETING_VERSION: "5.0.5"
-        CURRENT_PROJECT_VERSION: "84"
+        CURRENT_PROJECT_VERSION: "85"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
