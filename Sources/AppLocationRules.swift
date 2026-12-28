@@ -4,6 +4,7 @@ import CryptoKit
 import FamilyControls
 import Foundation
 import ManagedSettings
+import UIKit
 
 /* Per-app LOCATION rules (2026-11-26, Kanyon): "if I am inside this radius I CAN use this app" or "I CANNOT use this
    app". See LocationRule / AppBlockRule.locationAllows in AppBlockingRules.swift for the model and the combine rule
@@ -53,7 +54,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         let wanted = rules.filter { $0.value.location != nil }
         for (token, rule) in rules where rule.location == nil { rulesStore.setLocationInside(nil, for: token) }
         var wantedIds = Set<String>()
-        if !wanted.isEmpty {
+        // Ask only while Switchback is on screen: a request made during a background launch shows nothing and can use up iOS's one Always prompt.
+        if !wanted.isEmpty, UIApplication.shared.applicationState != .background {
             let s = manager.authorizationStatus
             if s == .notDetermined { manager.requestWhenInUseAuthorization() }
             else if s == .authorizedWhenInUse, !askedAlways { askedAlways = true; manager.requestAlwaysAuthorization() }
@@ -103,6 +105,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             }
         }
         reconcile(token)
+        ShieldReconciler.reconcile(store)   // also the rule's website half (reconcile above only touches the app shield)
     }
     /// Re-applies ONE app's shield from the current time rule AND location rule.
     private func reconcile(_ token: ApplicationToken) {
