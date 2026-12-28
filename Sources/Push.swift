@@ -35,6 +35,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             AppBlocking.shared.checkDnsGuard { task.setTaskCompleted(success: true) }
         }
         Self.scheduleDnsCheck()
+        // 2026-12-27: when iOS relaunches Switchback in the background for a location-rule ring, the location manager and its
+        // delegate must exist right here (no screen is built on a background launch), or the event is lost.
+        if launchOptions?[.location] != nil { LocationRuleMonitor.shared.sync() } else { _ = LocationRuleMonitor.shared }
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             Self.scheduleDnsCheck()
         }

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Mt. Logos LLC. All rights reserved.
 import CoreLocation
+import CryptoKit
 import FamilyControls
 import Foundation
 import ManagedSettings
@@ -8,21 +9,37 @@ import ManagedSettings
    app". See LocationRule / AppBlockRule.locationAllows in AppBlockingRules.swift for the model and the combine rule
    (time rule AND location rule must both allow; unknown location stays blocked).
 
-   2026-12-09 (build 78): NO background location. The "Always" request and the geofences (region monitoring) are gone, so iOS no longer
+   2026-12-09 (build 78, wake-ups put back 2026-12-27, see below): NO background location. The "Always" request and the geofences (region monitoring) are gone, so iOS no longer
    shows "Switchback has been using your location in the background". Location is read with "While Using" access only: one fix each time
    Switchback opens or comes to the front, and when a rule is saved. Between those checks the last answer (inside or outside) is kept.
    Apps whose location state is unknown (permission off, nothing determined yet) stay shielded. Saved rules are untouched.
-   Cooldown/session tiers are not re-evaluated here; the time windows, the period budget and the clock-tamper flag are. */
+   Cooldown/session tiers are not re-evaluated here; the time windows, the period budget and the clock-tamper flag are.
+
+   2026-12-27 (Kanyon's bug: "the app isnt letting me do always allow location acess ... if i have a location lock on, it wont apply
+   unless i open the app"): background wake-ups are BACK. One geofence (CLCircularRegion, wake-up ring never under
+   LocationRule.regionFloorMeters) per app with a location rule; iOS wakes Switchback when the phone crosses it, even when Switchback is
+   closed. Needs "Always" access (Info.plist key NSLocationAlwaysAndWhenInUseUsageDescription, project.yml). No location background mode:
+   region monitoring does not need one. Asked in two steps: While Using first, then Always once. iOS shows its own occasional
+   "using your location in the background" reminder while Always is on; apps cannot hide it. UNCOMPILED. */
 final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     static let shared = LocationRuleMonitor()
 
     private let manager = CLLocationManager()
     private let store = ManagedSettingsStore()
+    private var askedAlways = false
 
     private override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest   // 2026-12-06: small zones (50 ft) need a sharp fix
+    }
+
+    /// True when iOS will deliver region events while Switchback is closed (Always access).
+    var hasAlwaysAccess: Bool { manager.authorizationStatus == .authorizedAlways }
+
+    private func regionId(_ token: ApplicationToken) -> String {
+        let data = (try? JSONEncoder().encode(token)) ?? Data()
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Call after any rule change and at launch. Safe to call often.
@@ -35,13 +52,57 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         let rules = rulesStore.loadAll()
         let wanted = rules.filter { $0.value.location != nil }
         for (token, rule) in rules where rule.location == nil { rulesStore.setLocationInside(nil, for: token) }
-        // 2026-12-09: stop every geofence an older build registered, so nothing keeps using location in the background.
-        for r in manager.monitoredRegions { manager.stopMonitoring(for: r) }
+        var wantedIds = Set<String>()
+        if !wanted.isEmpty {
+            let s = manager.authorizationStatus
+            if s == .notDetermined { manager.requestWhenInUseAuthorization() }
+            else if s == .authorizedWhenInUse, !askedAlways { askedAlways = true; manager.requestAlwaysAuthorization() }
+        }
+        if CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) {
+            for (token, rule) in wanted {
+                guard let loc = rule.location else { continue }
+                let id = regionId(token)
+                wantedIds.insert(id)
+                let center = CLLocationCoordinate2D(latitude: loc.lat, longitude: loc.lng)
+                // An ALLOWED zone's ring gets 50 m of slack (same as before build 78); a BLOCKED zone's ring is never widened.
+                let base = loc.allowInside ? loc.radiusMeters + 50 : loc.radiusMeters
+                let radius = min(max(base, LocationRule.regionFloorMeters), min(manager.maximumRegionMonitoringDistance, 20000))
+                if let existing = manager.monitoredRegions.first(where: { $0.identifier == id }) as? CLCircularRegion,
+                   existing.center.latitude == center.latitude, existing.center.longitude == center.longitude, existing.radius == radius {
+                    manager.requestState(for: existing)
+                } else {
+                    let region = CLCircularRegion(center: center, radius: radius, identifier: id)
+                    region.notifyOnEntry = true
+                    region.notifyOnExit = true
+                    manager.startMonitoring(for: region)
+                    manager.requestState(for: region)
+                }
+            }
+        }
+        // Rings for removed rules (or every ring, when no rule has a place) are stopped.
+        for r in manager.monitoredRegions where !wantedIds.contains(r.identifier) { manager.stopMonitoring(for: r) }
         guard !wanted.isEmpty else { return }
         let s = manager.authorizationStatus
-        if s == .notDetermined { manager.requestWhenInUseAuthorization() }
         if s == .authorizedWhenInUse || s == .authorizedAlways { manager.requestLocation() }
         for (token, _) in wanted { reconcile(token) }
+    }
+
+    private func token(forRegion id: String) -> ApplicationToken? {
+        AppBlockingRulesStore.shared.loadAll().first(where: { $0.value.location != nil && regionId($0.key) == id })?.key
+    }
+
+    /// A ring event. A zone smaller than the wake-up ring is only "near" when the ring says inside: a fresh GPS fix decides
+    /// (didUpdateLocations). Outside the ring is certain, and a big zone's ring is the zone, so those are stored straight away.
+    private func handle(_ region: CLRegion, inside: Bool?) {
+        guard let token = token(forRegion: region.identifier) else { return }
+        if let inside {
+            if inside, AppBlockingRulesStore.shared.rule(for: token).location?.isSmall == true {
+                manager.requestLocation()
+            } else {
+                AppBlockingRulesStore.shared.setLocationInside(inside, for: token)
+            }
+        }
+        reconcile(token)
     }
     /// Re-applies ONE app's shield from the current time rule AND location rule.
     private func reconcile(_ token: ApplicationToken) {
@@ -100,5 +161,16 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+
+    func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
+        switch state {
+        case .inside: handle(region, inside: true)
+        case .outside: handle(region, inside: false)
+        default: handle(region, inside: nil)
+        }
+    }
+    // A ring wake also re-checks the DNS guard (the app is awake in the background anyway), as before build 78.
+    func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) { handle(region, inside: true); AppBlocking.shared.checkDnsGuard() }
+    func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) { handle(region, inside: false); AppBlocking.shared.checkDnsGuard() }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { syncNow() }
 }

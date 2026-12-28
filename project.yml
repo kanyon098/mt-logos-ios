@@ -59,11 +59,13 @@ targets:
         NSSpeechRecognitionUsageDescription: "Switchback turns what you say to Skopo into text, on your iPhone when it can, so Skopo can log it for you."
         # Second blocking-unlock condition (2026-10-29) — BlockLocation.swift. Checked
         # on demand only (one fix at a time, right when something tries to unlock), so
-        # "When In Use" is enough; no NSLocationAlwaysAndWhenInUseUsageDescription key,
-        # since this app never asks for or uses background/continuous tracking.
-        NSLocationWhenInUseUsageDescription: "Switchback checks your location only while you use it: when you try to unlock blocking settings (against the places your accountability partner approved), and to apply the location rules you set on specific apps. It is never used in the background."
-        # 2026-12-09 (build 78): no NSLocationAlwaysAndWhenInUseUsageDescription and no background location. Per-app location rules read one
-        # While-Using fix when Switchback opens, so iOS no longer shows the 'using your location in the background' reminder.
+        # unlock places need only "When In Use".
+        # 2026-12-09 (build 78) removed the Always key and the geofences (Kanyon wanted iOS's "using your location in the background"
+        # reminder gone). 2026-12-27 they are BACK (Kanyon: a location lock must apply without opening the app): per-app location
+        # rules use region monitoring (AppLocationRules.swift), which needs Always. No "location" entry in UIBackgroundModes: region
+        # monitoring does not need one. Wording below is a DRAFT for Kanyon (Apple-facing text).
+        NSLocationWhenInUseUsageDescription: "Switchback checks your location when you try to unlock blocking settings (against the places your accountability partner approved) and to apply the location rules you set on specific apps."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Switchback uses your location in the background only to apply the location rules you set on specific apps, so an app is blocked or allowed when you arrive at or leave a place you chose, even while Switchback is closed. These locations stay on your iPhone."
         CFBundleIconName: AppIcon
     # Push Notifications capability — added 2026-09-24 for real APNs push (see
     # Push.swift / WebView.swift's "apnsRegister" handler / the APNs module in
