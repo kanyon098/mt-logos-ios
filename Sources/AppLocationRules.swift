@@ -105,6 +105,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         guard !wanted.isEmpty else { return }
         let s = manager.authorizationStatus
         if s == .authorizedWhenInUse || s == .authorizedAlways { manager.requestLocation() }
+        // Location turned off for Switchback: no answer can be trusted any more, so every place counts as unknown (blocked).
+        if s == .denied || s == .restricted { for (token, _) in wanted { rulesStore.setLocationInside(nil, for: token) } }
         for (token, _) in wanted { reconcile(token) }
     }
 
