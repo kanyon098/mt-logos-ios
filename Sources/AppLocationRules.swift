@@ -28,6 +28,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private let store = ManagedSettingsStore()
     private var askedAlways = false
+    /// iOS limit: 20 monitored regions per app (Apple, CLLocationManager region monitoring). Nothing else in this app uses regions.
+    static let maxRings = 20
 
     private override init() {
         super.init()
@@ -61,8 +63,21 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             else if s == .authorizedWhenInUse, !askedAlways { askedAlways = true; manager.requestAlwaysAuthorization() }
         }
         if CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) {
-            for (token, rule) in wanted {
-                guard let loc = rule.location else { continue }
+            // iOS watches at most 20 rings per app. With more location rules, ring the 20 nearest the last known fix (no fix: a stable
+            // order by ring id). The rest are still decided by the fix taken each time Switchback opens; until then they stay as last known.
+            let here = manager.location
+            func edge(_ l: LocationRule) -> Double {
+                guard let here else { return 0 }
+                return here.distance(from: CLLocation(latitude: l.lat, longitude: l.lng)) - l.radiusMeters
+            }
+            let ordered = wanted.compactMap { (t, r) in r.location.map { (token: t, loc: $0, id: regionId(t)) } }
+                .sorted { a, b in edge(a.loc) != edge(b.loc) ? edge(a.loc) < edge(b.loc) : a.id < b.id }
+            let chosen = Array(ordered.prefix(Self.maxRings))
+            wantedIds = Set(chosen.map { $0.id })
+            // Stop the rings that are no longer wanted BEFORE starting new ones, so a full set of 20 never blocks a new ring.
+            for r in manager.monitoredRegions where !wantedIds.contains(r.identifier) { manager.stopMonitoring(for: r) }
+            for item in chosen {
+                let token = item.token, loc = item.loc
                 let id = regionId(token)
                 wantedIds.insert(id)
                 let center = CLLocationCoordinate2D(latitude: loc.lat, longitude: loc.lng)
@@ -94,7 +109,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     }
 
     /// A ring event. A zone smaller than the wake-up ring is only "near" when the ring says inside: a fresh GPS fix decides
-    /// (didUpdateLocations). Outside the ring is certain, and a big zone's ring is the zone, so those are stored straight away.
+    /// (didUpdateLocations). Outside the ring is certain, and for a zone of 100 m or more the ring is close enough to the zone (a blocked
+    /// zone's ring is the zone itself; an allowed zone's ring is the zone plus 50 m of slack in the person's favour), so those are stored straight away.
     private func handle(_ region: CLRegion, inside: Bool?) {
         guard let token = token(forRegion: region.identifier) else { return }
         if let inside {
@@ -163,7 +179,13 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         if changed { ShieldReconciler.reconcile(store) }
     }
 
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+    // 2026-12-27: failures are remembered (error code and time only, no position) so a later "rule did not apply" can be traced.
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        UserDefaults(suiteName: "group.com.mtlogos.app")?.set("fixFail code=\((error as NSError).code) t=\(Int(Date().timeIntervalSince1970))", forKey: "mtlogos.loc.lastFail")
+    }
+    func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
+        UserDefaults(suiteName: "group.com.mtlogos.app")?.set("ringFail code=\((error as NSError).code) rings=\(manager.monitoredRegions.count) t=\(Int(Date().timeIntervalSince1970))", forKey: "mtlogos.loc.lastRingFail")
+    }
 
     func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
         switch state {
