@@ -199,7 +199,7 @@ struct AppRuleEditView: View {
             Section { Text("Not saved yet. Nothing changes until you tap Done.").font(.caption).foregroundColor(.orange) }
         }
         if !isPending, let reasonText {
-            Section(footer: Text(DecisionLog.lines.last.map { "Last check: " + $0 } ?? "")) {
+            Section {
                 Text(reasonText()).font(.subheadline.weight(.semibold))
             }
         }
