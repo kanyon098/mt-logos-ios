@@ -841,8 +841,11 @@ private struct PlaceSearchView: View {
 
     private func pick(_ c: MKLocalSearchCompletion) {
         looking = true
-        MKLocalSearch(request: MKLocalSearch.Request(completion: c)).start { response, _ in
+        let lookup = MKLocalSearch(request: MKLocalSearch.Request(completion: c))
+        search.running = lookup   // held until it answers (Commander review, Dec 28)
+        lookup.start { response, _ in
             looking = false
+            search.running = nil
             guard let coord = response?.mapItems.first?.placemark.coordinate, CLLocationCoordinate2DIsValid(coord) else {
                 failed = "Could not find that place. Try another result, or press and hold on the map."
                 return
@@ -858,6 +861,8 @@ private final class PlaceSearch: NSObject, ObservableObject, MKLocalSearchComple
     @Published var results: [MKLocalSearchCompletion] = []
     /// True when Apple's suggestions failed for the current text (offline, for example).
     @Published var unavailable = false
+    /// The place lookup in progress, kept alive until it answers.
+    var running: MKLocalSearch?
     private let completer = MKLocalSearchCompleter()
     private var active = ""
 
