@@ -214,8 +214,8 @@ struct AppRuleEditView: View {
     // MARK: info bubbles
 
     /// Small "i" next to a block type's title; tapping it shows that type's description. Tap area 44 x 44,
-    /// negative padding so the row does not grow.
-    private func infoButton(_ title: String, _ text: String) -> some View {
+    /// negative padding (inside a row only, `compact`) so the row does not grow.
+    private func infoButton(_ title: String, _ text: String, compact: Bool = true) -> some View {
         Button {
             info = RuleInfo(id: title, text: text)
         } label: {
@@ -225,7 +225,7 @@ struct AppRuleEditView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .padding(.vertical, -11)
+        .padding(.vertical, compact ? -11 : 0)
         .accessibilityLabel("About \(title)")
     }
 
@@ -251,7 +251,8 @@ struct AppRuleEditView: View {
             }
         }
         if isPending {
-            Section { Text("Not blocked yet. Turn on Full block, or set times or a place below, then tap Done. Nothing is restricted until you do.").font(.caption) }
+            // 2026-12-28: shortened to one line; Done without a choice still explains it in full.
+            Section { Text("Not blocked yet. Choose a rule, then tap Done.").font(.caption) }
         }
     }
 
@@ -278,6 +279,9 @@ struct AppRuleEditView: View {
                     list.remove(atOffsets: idx)
                     if list.isEmpty { setTimes(false) } else { rule.unlockWindows = list }
                 }
+                Text("Each window must end by 23:59.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
                 Button("+ Add another window") { rule.unlockWindows.append(TimeWindow(startMinute: 8*60, endMinute: 20*60)) }
             }
         }
@@ -288,7 +292,7 @@ struct AppRuleEditView: View {
     @ViewBuilder private var locationSections: some View {
         Section(footer: Group {
             // Short live status only; the full how-to is in the bubble.
-            if !LocationRuleMonitor.shared.hasAlwaysAccess { Text("Set Location to Always so this works while closed.") }
+            if locationOn && !LocationRuleMonitor.shared.hasAlwaysAccess { Text("Set Location to Always so this works while closed.") }
         }) {
             ruleToggle("Location rule", info: locationInfo,
                        isOn: Binding(get: { locationOn }, set: { on in setLocation(on) }).animation())
@@ -337,7 +341,7 @@ struct AppRuleEditView: View {
     private var websiteSection: some View {
         Section(header: HStack(spacing: 0) {
             Text("Website")
-            infoButton("Website", "Pick the site to block it in browsers too. When a site is picked and this is on, it also blocks this site in Safari and other browsers whenever the app is blocked.")
+            infoButton("Website", "Pick the site to block it in browsers too. With Also apply to the website on, it also blocks this site in Safari and other browsers whenever the app is blocked.", compact: false)
         }.textCase(nil), footer: Group {
             if let s = websiteStatus { Text(s) }
         }) {
@@ -735,9 +739,6 @@ private struct TimeWindowRow: View {
                     }
                 ), displayedComponents: .hourAndMinute).labelsHidden()
             }
-            Text("Each window must end by 23:59.")
-                .font(.caption2)
-                .foregroundColor(.secondary)
         }
     }
 
@@ -808,6 +809,9 @@ private struct PlaceSearchView: View {
             if let failed {
                 Text(failed).font(.caption).foregroundColor(.orange)
             }
+            if search.unavailable {
+                Text("Search is not available right now.").font(.caption).foregroundColor(.orange)
+            }
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text("Type an address or a place name.").font(.caption).foregroundColor(.secondary)
             }
@@ -852,6 +856,8 @@ private struct PlaceSearchView: View {
 /// Type-ahead suggestions from Apple's MKLocalSearchCompleter (addresses and places only).
 private final class PlaceSearch: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
     @Published var results: [MKLocalSearchCompletion] = []
+    /// True when Apple's suggestions failed for the current text (offline, for example).
+    @Published var unavailable = false
     private let completer = MKLocalSearchCompleter()
     private var active = ""
 
@@ -872,6 +878,7 @@ private final class PlaceSearch: NSObject, ObservableObject, MKLocalSearchComple
         if active.isEmpty {
             completer.cancel()
             results = []
+            unavailable = false
             return
         }
         completer.queryFragment = active
@@ -879,10 +886,12 @@ private final class PlaceSearch: NSObject, ObservableObject, MKLocalSearchComple
 
     func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
         guard !active.isEmpty else { results = []; return }   // a late answer after the field was cleared
+        unavailable = false
         results = Array(completer.results.prefix(15))
     }
 
     func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
         results = []
+        unavailable = !active.isEmpty
     }
 }
