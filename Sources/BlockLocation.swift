@@ -60,6 +60,12 @@ final class BlockLocation: NSObject, CLLocationManagerDelegate {
         guard let location else {
             return CheckResult(atLocation: false, nearestLabel: nil, nearestMiles: nil, error: "Could not get your location — try again.")
         }
+        // 2026-12-29: Precise Location off. An approximate fix can be off by kilometres, so it never counts as being at a place
+        // (it would loosen a lock). Checked after the fix, so a switch-off while the fix was being read is caught too.
+        if manager.accuracyAuthorization == .reducedAccuracy {
+            return CheckResult(atLocation: false, nearestLabel: nil, nearestMiles: nil,
+                               error: "Turn on Precise Location for Switchback so place rules work (iPhone Settings \u{2192} Switchback \u{2192} Location).")
+        }
         guard !places.isEmpty else {
             return CheckResult(atLocation: false, nearestLabel: nil, nearestMiles: nil, error: nil)
         }
