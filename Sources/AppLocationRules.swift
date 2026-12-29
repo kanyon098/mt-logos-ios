@@ -39,6 +39,14 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
 
     /// True when iOS will deliver region events while Switchback is closed (Always access).
     var hasAlwaysAccess: Bool { manager.authorizationStatus == .authorizedAlways }
+    /// 2026-12-29: Precise Location off for Switchback. A reduced fix can be off by kilometres (the 50 m slack below cannot cover it)
+    /// and iOS gives no ring events, so every place rule counts as unknown (blocked) until Precise Location is back on.
+    var isReducedAccuracy: Bool { manager.accuracyAuthorization == .reducedAccuracy }
+    /// For the App rules screen: location is on but Precise Location is off.
+    var needsPreciseLocation: Bool {
+        let s = manager.authorizationStatus
+        return (s == .authorizedWhenInUse || s == .authorizedAlways) && isReducedAccuracy
+    }
 
     /// nil when the token cannot be encoded: that rule gets no ring (never a shared id), and the GPS fix still decides it.
     private func regionId(_ token: ApplicationToken) -> String? {
@@ -106,7 +114,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         let s = manager.authorizationStatus
         if s == .authorizedWhenInUse || s == .authorizedAlways { manager.requestLocation() }
         // Location turned off for Switchback: no answer can be trusted any more, so every place counts as unknown (blocked).
-        if s == .denied || s == .restricted { for (token, _) in wanted { rulesStore.setLocationInside(nil, for: token) } }
+        if s == .denied || s == .restricted || isReducedAccuracy { for (token, _) in wanted { rulesStore.setLocationInside(nil, for: token) } }
         for (token, _) in wanted { reconcile(token) }
     }
 
@@ -119,7 +127,9 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     /// zone's ring is the zone itself; an allowed zone's ring is the zone plus 50 m of slack in the person's favour), so those are stored straight away.
     private func handle(_ region: CLRegion, inside: Bool?) {
         guard let token = token(forRegion: region.identifier) else { return }
-        if let inside {
+        if isReducedAccuracy {
+            AppBlockingRulesStore.shared.setLocationInside(nil, for: token)   // Precise Location off: unknown (blocked)
+        } else if let inside {
             if inside, let loc = AppBlockingRulesStore.shared.rule(for: token).location, loc.isSmall {
                 // A small BLOCKED zone counts as inside (blocked) right away; the fix can only lift it. A small allowed zone waits for the fix.
                 if !loc.allowInside { AppBlockingRulesStore.shared.setLocationInside(true, for: token) }
@@ -163,6 +173,17 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     /// Blocked zone: no slack, and when the fix is too rough to be sure we are outside, the zone counts as inside (the app stays blocked).
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
+        // 2026-12-29: a reduced (approximate) fix never decides a place: every place rule goes unknown (blocked), like a failed reading.
+        if isReducedAccuracy {
+            let rulesStore = AppBlockingRulesStore.shared
+            var changed = false
+            for (token, rule) in rulesStore.loadAll() where rule.location != nil && rulesStore.locationInside(for: token) != nil {
+                rulesStore.setLocationInside(nil, for: token)
+                changed = true
+            }
+            if changed { ShieldReconciler.reconcile(store) }
+            return
+        }
         // 2026-12-02: remember when and how exactly we last knew where the phone was (numbers only), so a later bug can be told apart from a stale fix.
         UserDefaults(suiteName: "group.com.mtlogos.app")?.set("fixAge0 acc=\(Int(fix.horizontalAccuracy))m", forKey: "mtlogos.loc.lastFix")
         let rulesStore = AppBlockingRulesStore.shared

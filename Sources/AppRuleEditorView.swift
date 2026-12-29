@@ -4,6 +4,7 @@ import FamilyControls
 import ManagedSettings
 import MapKit
 import SwiftUI
+import UIKit
 
 /* Per-app conditional blocking rules - the UI half of AppBlockingRules.swift. Native,
    not web, because Label(token) (Apple's own SwiftUI view for rendering a real app
@@ -292,7 +293,15 @@ struct AppRuleEditView: View {
     @ViewBuilder private var locationSections: some View {
         Section(footer: Group {
             // Short live status only; the full how-to is in the bubble.
-            if locationOn && !LocationRuleMonitor.shared.hasAlwaysAccess { Text("Set Location to Always so this works while closed.") }
+            // 2026-12-29: Precise Location off = every place rule stays blocked (AppLocationRules.swift), so say so and offer Settings.
+            if locationOn && LocationRuleMonitor.shared.needsPreciseLocation {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Turn on Precise Location for Switchback so place rules work.")
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                }
+            } else if locationOn && !LocationRuleMonitor.shared.hasAlwaysAccess { Text("Set Location to Always so this works while closed.") }
         }) {
             ruleToggle("Location rule", info: locationInfo,
                        isOn: Binding(get: { locationOn }, set: { on in setLocation(on) }).animation())
