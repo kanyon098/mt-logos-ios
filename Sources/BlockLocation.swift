@@ -81,7 +81,10 @@ final class BlockLocation: NSObject, CLLocationManagerDelegate {
             // 2026-12-03: an unlock place works like an ALLOWED zone, so GPS error counts in the user's favor
             // (standing on the pin is never refused because of noise), capped at 50 m so a bad fix cannot unlock far away.
             let slack = min(max(location.horizontalAccuracy, 0), 50)
-            if meters <= place.radiusMiles * 1609.34 + slack { atLocation = true }
+            // 2026-12-29: a fix rougher than the place (or than 100 m for small places, so 50 ft places still work indoors) never
+            // unlocks. Approximate fixes are about a kilometre or worse, so one read just before Precise Location came back is refused.
+            let roughLimit = max(place.radiusMiles * 1609.34, 100)
+            if location.horizontalAccuracy <= roughLimit, meters <= place.radiusMiles * 1609.34 + slack { atLocation = true }
         }
         if !atLocation, location.horizontalAccuracy > 50 {
             let feet = Int(location.horizontalAccuracy * 3.28084)

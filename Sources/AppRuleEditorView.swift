@@ -472,6 +472,8 @@ struct AppRuleEditView: View {
     private func useMyLocation(onlyIfEmpty: Bool = false) {
         Task { @MainActor in
             if let here = await BlockLocation.shared.currentCoordinate() {
+                // 2026-12-29: an approximate spot can be a kilometre off: no pin, show the Precise Location line instead.
+                if LocationRuleMonitor.shared.isReducedAccuracy { needsPrecise = true; return }
                 // A pin chosen while we were waiting wins over the current spot.
                 if onlyIfEmpty && rule.location != nil { return }
                 setPin(CLLocationCoordinate2D(latitude: here.lat, longitude: here.lng))

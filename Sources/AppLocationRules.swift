@@ -221,6 +221,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         if let region, let token = token(forRegion: region.identifier) {
             AppBlockingRulesStore.shared.setLocationInside(nil, for: token)
             reconcile(token)
+            ShieldReconciler.reconcile(store)   // 2026-12-29 (checker): the rule's website half too
         }
     }
 
