@@ -111,6 +111,8 @@ struct AppRuleEditView: View {
     @State private var showTighten = false
     @State private var showDiscard = false
     @State private var checking = false
+    /// 2026-12-28, Kanyon: each block type's description lives in its "i" bubble, not on the screen.
+    @State private var info: RuleInfo? = nil
     @Environment(\.presentationMode) private var presentation
 
     /// 2026-12-02: plain "why is this app blocked right now" line (nil for an app that is not blocked yet).
@@ -190,6 +192,51 @@ struct AppRuleEditView: View {
         } message: {
             Text("Layer locking is on. Once you make this rule stricter, you will not be able to loosen it again without your partner's approval, or during your Scheduled unlock.\n\n" + lockSummary(from: Self.explicit(savedRule())))
         }
+        .sheet(item: $info) { item in
+            NavigationView {
+                ScrollView {
+                    Text(item.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                .navigationTitle(item.id)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { info = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    // MARK: info bubbles
+
+    /// Small "i" next to a block type's title; tapping it shows that type's description. Tap area 44 x 44,
+    /// negative padding so the row does not grow.
+    private func infoButton(_ title: String, _ text: String) -> some View {
+        Button {
+            info = RuleInfo(id: title, text: text)
+        } label: {
+            Image(systemName: "info.circle")
+                .foregroundColor(.accentColor)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .padding(.vertical, -11)
+        .accessibilityLabel("About \(title)")
+    }
+
+    /// A block type's switch: title, its "i" bubble, then the switch.
+    private func ruleToggle(_ title: String, info text: String, isOn: Binding<Bool>) -> some View {
+        HStack(spacing: 0) {
+            Text(title)
+            infoButton(title, text)
+            Spacer(minLength: 8)
+            Toggle(title, isOn: isOn).labelsHidden()
+        }
     }
 
     // MARK: sections
@@ -211,15 +258,17 @@ struct AppRuleEditView: View {
     // 2026-12-06, Kanyon: Full block is its own switch for every app. Order of checks (first match blocks): clock changed,
     // Full block, unlock times (if on), place (if on), time limit. A switch that is OFF never blocks anything.
     private var fullBlockSection: some View {
-        Section(footer: Text("On: this app is blocked all day, every day, and the settings below are ignored. Off: the times and place below decide, and any you leave off do not block.")) {
-            Toggle("Full block", isOn: Binding(get: { rule.isFullyBlocked }, set: { on in rule.fullBlockFlag = on }))
+        Section {
+            ruleToggle("Full block", info: "On: this app is blocked all day, every day, and the settings below are ignored. Off: the times and place below decide, and any you leave off do not block.",
+                       isOn: Binding(get: { rule.isFullyBlocked }, set: { on in rule.fullBlockFlag = on }))
         }
     }
 
     // 2026-12-08, Kanyon: the unlock windows belong to this switch, so they sit directly under it.
     private var timesSection: some View {
-        Section(footer: Text("On: the app opens only during the times you set below. Off: times do not block it.")) {
-            Toggle("Unlock at specific times", isOn: Binding(get: { !rule.unlockWindows.isEmpty }, set: { on in setTimes(on) }).animation())
+        Section {
+            ruleToggle("Unlock at specific times", info: "On: the app opens only during the times you set below. Off: times do not block it.",
+                       isOn: Binding(get: { !rule.unlockWindows.isEmpty }, set: { on in setTimes(on) }).animation())
             if !rule.unlockWindows.isEmpty {
                 ForEach(rule.unlockWindows.indices, id: \.self) { i in
                     TimeWindowRow(window: windowBinding(i), onChange: { })
@@ -237,8 +286,12 @@ struct AppRuleEditView: View {
     // 2026-11-26, Kanyon: a map rule per app. COMBINES with the times above as AND: the app opens only when the
     // time rule allows AND the location rule allows. No times set = no time limit, location alone decides.
     @ViewBuilder private var locationSections: some View {
-        Section(footer: Text(locationFooter)) {
-            Toggle("Location rule", isOn: Binding(get: { locationOn }, set: { on in setLocation(on) }).animation())
+        Section(footer: Group {
+            // Short live status only; the full how-to is in the bubble.
+            if !LocationRuleMonitor.shared.hasAlwaysAccess { Text("Set Location to Always so this works while closed.") }
+        }) {
+            ruleToggle("Location rule", info: locationInfo,
+                       isOn: Binding(get: { locationOn }, set: { on in setLocation(on) }).animation())
         }
         if locationOn {
             Section("Location") {
@@ -249,6 +302,13 @@ struct AppRuleEditView: View {
                     Text("App allowed").tag(true)
                     Text("App blocked").tag(false)
                 }.pickerStyle(.segmented)
+                // 2026-12-28, Kanyon: search a place to drop the pin (Apple MapKit search, no key).
+                NavigationLink(destination: PlaceSearchView(
+                    near: rule.location.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
+                    onPick: { c in setPin(c) }
+                )) {
+                    Label("Search for a place", systemImage: "magnifyingglass")
+                }
                 RuleMapPicker(
                     coordinate: rule.location.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lng) },
                     radius: rule.location?.radiusMeters ?? 500,
@@ -275,7 +335,12 @@ struct AppRuleEditView: View {
 
     // 2026-11-29: the website follows the app. Same schedule, limits and location rule; turning it off is a loosening.
     private var websiteSection: some View {
-        Section(footer: Text(websiteFooter)) {
+        Section(header: HStack(spacing: 0) {
+            Text("Website")
+            infoButton("Website", "Pick the site to block it in browsers too. When a site is picked and this is on, it also blocks this site in Safari and other browsers whenever the app is blocked.")
+        }.textCase(nil), footer: Group {
+            if let s = websiteStatus { Text(s) }
+        }) {
             NavigationLink(destination: KnownSitePicker(selected: Binding(
                 get: { rule.siteId },
                 set: { id in rule.siteId = id; rule.alsoWebsite = (id != nil) ? true : nil }
@@ -294,8 +359,8 @@ struct AppRuleEditView: View {
 
     @ViewBuilder private var limitSections: some View {
         if !rule.unlockWindows.isEmpty {
-            Section(footer: Text("Total time this app can be open, within your unlock windows.")) {
-                Toggle("Limit total time", isOn: Binding(
+            Section {
+                ruleToggle("Limit total time", info: "Total time this app can be open, within your unlock windows.", isOn: Binding(
                     get: { rule.budgetMinutes != nil },
                     set: { on in rule.budgetMinutes = on ? (initial.budgetMinutes ?? 60) : nil; rule.normalize() }
                 ).animation())
@@ -314,8 +379,8 @@ struct AppRuleEditView: View {
     }
 
     @ViewBuilder private var cooldownSections: some View {
-        Section(footer: Text("How long to wait after closing it before it can be opened again.")) {
-            Toggle("Require a gap between opens", isOn: Binding(
+        Section {
+            ruleToggle("Require a gap between opens", info: "How long to wait after closing it before it can be opened again.", isOn: Binding(
                 get: { rule.cooldownMinutes != nil },
                 set: { on in rule.cooldownMinutes = on ? (initial.cooldownMinutes ?? 15) : nil; rule.normalize() }
             ).animation())
@@ -324,8 +389,8 @@ struct AppRuleEditView: View {
             Section("Cooldown") {
                 DurationWheel(minutes: Binding(get: { rule.cooldownMinutes ?? 15 }, set: { v in rule.cooldownMinutes = v }), range: 1...240)
             }
-            Section(footer: Text("Locks the app automatically after this many minutes in one sitting, to break up long scrolling sessions.")) {
-                Toggle("Limit session length", isOn: Binding(
+            Section {
+                ruleToggle("Limit session length", info: "Locks the app automatically after this many minutes in one sitting, to break up long scrolling sessions.", isOn: Binding(
                     get: { rule.sessionLimitMinutes != nil },
                     set: { on in rule.sessionLimitMinutes = on ? (initial.sessionLimitMinutes ?? 10) : nil }
                 ).animation())
@@ -489,20 +554,20 @@ struct AppRuleEditView: View {
 
     // MARK: text
 
-    private var websiteFooter: String {
+    /// Live status only (the description is in the Website bubble). Nil = nothing shown.
+    private var websiteStatus: String? {
         if rule.websiteOn, !isPending, !dirty, !WebDomainBlocker.lastApplyOk {
-            return "The website part is not active right now. The app rule still works."
+            return "Website part not active now. App rule still works."
         }
-        return rule.websiteOn ? "Also blocks this site in Safari and other browsers whenever the app is blocked." : "Pick the site to block it in browsers too."
+        return nil
     }
 
-    private var locationFooter: String {
+    private var locationInfo: String {
         // 2026-12-27: background wake-ups are back (AppLocationRules.swift); the text says what Always does and how to turn it on.
-        var s = "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: when both are on, the app opens only when BOTH allow. Off: the place does not block. Smallest circle is about 50 ft. With Location set to Always, the rule updates when you arrive or leave, even while Switchback is closed; circles under about 330 ft are exact only when you open Switchback. Until your location is known, the app stays blocked."
-        if !LocationRuleMonitor.shared.hasAlwaysAccess {
-            s += " To make it work while Switchback is closed, go to iPhone Settings > Privacy & Security > Location Services > Switchback and choose Always."
-        }
-        return s
+        // 2026-12-28: shown in the Location rule bubble, no longer under the switch.
+        return "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: when both are on, the app opens only when BOTH allow. Off: the place does not block. Smallest circle is about 50 ft. With Location set to Always, the rule updates when you arrive or leave, even while Switchback is closed; circles under about 330 ft are exact only when you open Switchback. Until your location is known, the app stays blocked."
+        + "\n\nTo make it work while Switchback is closed, go to iPhone Settings > Privacy & Security > Location Services > Switchback and choose Always."
+        + "\n\nTo set the pin: search for a place, press and hold on the map, or use your current location."
     }
     private static func radiusText(_ meters: Double) -> String {
         let feet = meters * 3.28084
@@ -716,5 +781,108 @@ private struct KnownSitePicker: View {
         .searchable(text: $query)
         .navigationTitle("Which site is this?")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// One "i" bubble: id is the block type's title, text its description (2026-12-28).
+private struct RuleInfo: Identifiable {
+    let id: String
+    let text: String
+}
+
+/// 2026-12-28, Kanyon: "can we make it so you can search locations? Might help the user pin". Apple MapKit search only
+/// (no key, no other service, no new permission). Picking a result calls the same setPin a long press uses, so the
+/// radius, inside/outside choice and every other rule stay as they are. A separate page so the results are never
+/// hidden under the keyboard and typing does not redraw the map.
+private struct PlaceSearchView: View {
+    let near: CLLocationCoordinate2D?
+    let onPick: (CLLocationCoordinate2D) -> Void
+    @StateObject private var search = PlaceSearch()
+    @State private var query = ""
+    @State private var looking = false
+    @State private var failed: String? = nil
+    @Environment(\.presentationMode) private var presentation
+
+    var body: some View {
+        List {
+            if let failed {
+                Text(failed).font(.caption).foregroundColor(.orange)
+            }
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Type an address or a place name.").font(.caption).foregroundColor(.secondary)
+            }
+            ForEach(search.results, id: \.self) { r in
+                Button {
+                    pick(r)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.title).foregroundColor(.primary)
+                        if !r.subtitle.isEmpty {
+                            Text(r.subtitle).font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(looking)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Address or place")
+        .onChange(of: query) { q in
+            failed = nil
+            search.update(q)
+        }
+        .onAppear { search.setNear(near) }
+        .navigationTitle("Search for a place")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func pick(_ c: MKLocalSearchCompletion) {
+        looking = true
+        MKLocalSearch(request: MKLocalSearch.Request(completion: c)).start { response, _ in
+            looking = false
+            guard let coord = response?.mapItems.first?.placemark.coordinate, CLLocationCoordinate2DIsValid(coord) else {
+                failed = "Could not find that place. Try another result, or press and hold on the map."
+                return
+            }
+            onPick(coord)
+            presentation.wrappedValue.dismiss()
+        }
+    }
+}
+
+/// Type-ahead suggestions from Apple's MKLocalSearchCompleter (addresses and places only).
+private final class PlaceSearch: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+    @Published var results: [MKLocalSearchCompletion] = []
+    private let completer = MKLocalSearchCompleter()
+    private var active = ""
+
+    override init() {
+        super.init()
+        completer.delegate = self
+        completer.resultTypes = [.address, .pointOfInterest]
+    }
+
+    /// Prefer results near the current pin (about 50 km around it).
+    func setNear(_ c: CLLocationCoordinate2D?) {
+        guard let c else { return }
+        completer.region = MKCoordinateRegion(center: c, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
+    }
+
+    func update(_ q: String) {
+        active = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        if active.isEmpty {
+            completer.cancel()
+            results = []
+            return
+        }
+        completer.queryFragment = active
+    }
+
+    func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        guard !active.isEmpty else { results = []; return }   // a late answer after the field was cleared
+        results = Array(completer.results.prefix(15))
+    }
+
+    func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        results = []
     }
 }
