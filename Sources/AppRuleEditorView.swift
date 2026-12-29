@@ -114,6 +114,8 @@ struct AppRuleEditView: View {
     @State private var checking = false
     /// 2026-12-28, Kanyon: each block type's description lives in its "i" bubble, not on the screen.
     @State private var info: RuleInfo? = nil
+    /// 2026-12-29: re-read when Switchback comes back from Settings, so the Precise Location line goes away once it is on.
+    @State private var needsPrecise = LocationRuleMonitor.shared.needsPreciseLocation
     @Environment(\.presentationMode) private var presentation
 
     /// 2026-12-02: plain "why is this app blocked right now" line (nil for an app that is not blocked yet).
@@ -159,6 +161,9 @@ struct AppRuleEditView: View {
             limitSections
         }
         .disabled(checking)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            needsPrecise = LocationRuleMonitor.shared.needsPreciseLocation
+        }
         .navigationTitle("App rules")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
@@ -294,7 +299,7 @@ struct AppRuleEditView: View {
         Section(footer: Group {
             // Short live status only; the full how-to is in the bubble.
             // 2026-12-29: Precise Location off = every place rule stays blocked (AppLocationRules.swift), so say so and offer Settings.
-            if locationOn && LocationRuleMonitor.shared.needsPreciseLocation {
+            if locationOn && needsPrecise {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Turn on Precise Location for Switchback so place rules work.")
                     Button("Open Settings") {

@@ -114,8 +114,11 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         let s = manager.authorizationStatus
         if s == .authorizedWhenInUse || s == .authorizedAlways { manager.requestLocation() }
         // Location turned off for Switchback: no answer can be trusted any more, so every place counts as unknown (blocked).
-        if s == .denied || s == .restricted || isReducedAccuracy { for (token, _) in wanted { rulesStore.setLocationInside(nil, for: token) } }
+        let untrusted = s == .denied || s == .restricted || isReducedAccuracy
+        if untrusted { for (token, _) in wanted { rulesStore.setLocationInside(nil, for: token) } }
         for (token, _) in wanted { reconcile(token) }
+        // 2026-12-29 (checker): reconcile(token) touches only the app shield; the full pass also re-blocks each rule's website half.
+        if untrusted { ShieldReconciler.reconcile(store) }
     }
 
     private func token(forRegion id: String) -> ApplicationToken? {
