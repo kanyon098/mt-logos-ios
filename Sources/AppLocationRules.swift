@@ -39,7 +39,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
 
     /// True when iOS will deliver region events while Switchback is closed (Always access).
     var hasAlwaysAccess: Bool { manager.authorizationStatus == .authorizedAlways }
-    /// 2026-12-29: Precise Location off for Switchback. A reduced fix can be off by kilometres (the 50 m slack below cannot cover it)
+    /// 2026-12-29: Precise Location off for Switchback. A reduced fix can be off by kilometres (far rougher than any circle)
     /// and iOS gives no ring events, so every place rule counts as unknown (blocked) until Precise Location is back on.
     var isReducedAccuracy: Bool { manager.accuracyAuthorization == .reducedAccuracy }
     /// For the App rules screen: location is on but Precise Location is off.
@@ -93,8 +93,9 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             for item in chosen {
                 let loc = item.loc, id = item.id
                 let center = CLLocationCoordinate2D(latitude: loc.lat, longitude: loc.lng)
-                // An ALLOWED zone's ring gets 50 m of slack (same as before build 78); a BLOCKED zone's ring is never widened.
-                let base = loc.allowInside ? loc.radiusMeters + 50 : loc.radiusMeters
+                // 2026-12-29 (Kanyon: "tighten the map pin. To be precise."): no slack on any ring. iOS rings are never under ~100 m
+                // (regionFloorMeters) and are rough, so a ring only WAKES Switchback for a loosening move; a GPS fix decides it (handle()).
+                let base = loc.radiusMeters
                 let radius = min(max(base, LocationRule.regionFloorMeters), min(manager.maximumRegionMonitoringDistance, 20000))
                 if let existing = manager.monitoredRegions.first(where: { $0.identifier == id }) as? CLCircularRegion,
                    existing.center.latitude == center.latitude, existing.center.longitude == center.longitude, existing.radius == radius {
@@ -125,20 +126,18 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         AppBlockingRulesStore.shared.loadAll().first(where: { $0.value.location != nil && regionId($0.key) == id })?.key
     }
 
-    /// A ring event. A zone smaller than the wake-up ring is only "near" when the ring says inside: a fresh GPS fix decides
-    /// (didUpdateLocations). Outside the ring is certain, and for a zone of 100 m or more the ring is close enough to the zone (a blocked
-    /// zone's ring is the zone itself; an allowed zone's ring is the zone plus 50 m of slack in the person's favour), so those are stored straight away.
+    /// A ring event. 2026-12-29 (precise pin): a ring is rough and never under ~100 m, so it may only TIGHTEN on its own. Moves that
+    /// tighten (leaving an allowed zone, entering a blocked zone) are stored at once; moves that would loosen (entering an allowed zone,
+    /// leaving a blocked zone) keep the current answer and ask for a GPS fix, which decides (didUpdateLocations).
     private func handle(_ region: CLRegion, inside: Bool?) {
         guard let token = token(forRegion: region.identifier) else { return }
         if isReducedAccuracy {
             AppBlockingRulesStore.shared.setLocationInside(nil, for: token)   // Precise Location off: unknown (blocked)
-        } else if let inside {
-            if inside, let loc = AppBlockingRulesStore.shared.rule(for: token).location, loc.isSmall {
-                // A small BLOCKED zone counts as inside (blocked) right away; the fix can only lift it. A small allowed zone waits for the fix.
-                if !loc.allowInside { AppBlockingRulesStore.shared.setLocationInside(true, for: token) }
-                manager.requestLocation()
+        } else if let inside, let loc = AppBlockingRulesStore.shared.rule(for: token).location {
+            if inside != loc.allowInside {
+                AppBlockingRulesStore.shared.setLocationInside(inside, for: token)   // tightens: outside an allowed zone, inside a blocked one
             } else {
-                AppBlockingRulesStore.shared.setLocationInside(inside, for: token)
+                manager.requestLocation()   // would loosen: only a sharp fix inside (or clearly outside) the circle may lift it
             }
         }
         reconcile(token)
@@ -172,7 +171,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
 
     // MARK: - CLLocationManagerDelegate
 
-    /// One fresh fix decides inside or outside for every rule, both ways. Allowed zone: GPS error counts in the person's favour (same as unlock places).
+    /// One fresh fix decides inside or outside for every rule, both ways. Allowed zone (2026-12-29, precise pin): inside only when the fix is
+    /// inside the circle AND sharp (error no bigger than the circle, or 30 m for small ones); rougher = outside (blocked). Same rule as unlock places.
     /// Blocked zone: no slack, and when the fix is too rough to be sure we are outside, the zone counts as inside (the app stays blocked).
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
@@ -197,9 +197,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             let acc = max(fix.horizontalAccuracy, 0)
             let inside: Bool
             if l.allowInside {
-                // build 80: a big allowed zone is never wider than the old 50 m ring (radius + 50) and also needs the fix to agree (acc + 25), exactly as before build 78
-                let slack = l.isSmall ? min(acc, 50) : min(50, min(acc, 100) + 25)
-                inside = d <= l.radiusMeters + slack
+                let sharp = acc <= max(l.radiusMeters, 30)
+                inside = sharp && d <= l.radiusMeters
             } else {
                 inside = (d - min(acc, 100)) <= l.radiusMeters
             }

@@ -78,15 +78,13 @@ final class BlockLocation: NSObject, CLLocationManagerDelegate {
             let miles = meters / 1609.34
             distances.append(PlaceDistance(id: place.id, miles: miles))
             if nearestMiles == nil || miles < nearestMiles! { nearestLabel = place.label; nearestMiles = miles }
-            // 2026-12-03: an unlock place works like an ALLOWED zone, so GPS error counts in the user's favor
-            // (standing on the pin is never refused because of noise), capped at 50 m so a bad fix cannot unlock far away.
-            let slack = min(max(location.horizontalAccuracy, 0), 50)
-            // 2026-12-29: a fix rougher than the place (or than 100 m for small places, so 50 ft places still work indoors) never
-            // unlocks. Approximate fixes are about a kilometre or worse, so one read just before Precise Location came back is refused.
-            let roughLimit = max(place.radiusMiles * 1609.34, 100)
-            if location.horizontalAccuracy <= roughLimit, meters <= place.radiusMiles * 1609.34 + slack { atLocation = true }
+            // 2026-12-29, Kanyon: "tighten the map pin. To be precise." No GPS slack: at the place only when the fix is INSIDE the
+            // circle and the fix is sharp enough to trust (error no bigger than the circle, or 30 m for small places). Rougher = not there.
+            let radius = place.radiusMiles * 1609.34
+            let sharp = location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= max(radius, 30)
+            if sharp, meters <= radius { atLocation = true }
         }
-        if !atLocation, location.horizontalAccuracy > 50 {
+        if !atLocation, location.horizontalAccuracy > 30 {
             let feet = Int(location.horizontalAccuracy * 3.28084)
             return CheckResult(atLocation: false, nearestLabel: nearestLabel, nearestMiles: nearestMiles,
                                error: "Your location is only exact to about \(feet) ft right now. Step near a window or outside and try again.",
