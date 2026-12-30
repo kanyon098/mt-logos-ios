@@ -136,6 +136,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         } else if let inside, let loc = AppBlockingRulesStore.shared.rule(for: token).location {
             if inside != loc.allowInside {
                 AppBlockingRulesStore.shared.setLocationInside(inside, for: token)   // tightens: outside an allowed zone, inside a blocked one
+                // A blocked zone can be smaller than its ring (100 m floor): a sharp fix may show the phone is still outside it (checker).
+                if inside && !loc.allowInside { manager.requestLocation() }
             } else {
                 manager.requestLocation()   // would loosen: only a sharp fix inside (or clearly outside) the circle may lift it
             }
@@ -200,7 +202,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
                 let sharp = acc <= max(l.radiusMeters, 30)
                 inside = sharp && d <= l.radiusMeters
             } else {
-                inside = (d - min(acc, 100)) <= l.radiusMeters
+                inside = (d - acc) <= l.radiusMeters   // 2026-12-29 (checker): error not capped; if you could be inside, it stays blocked
             }
             if rulesStore.locationInside(for: token) != inside {
                 rulesStore.setLocationInside(inside, for: token)

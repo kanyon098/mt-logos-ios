@@ -585,7 +585,7 @@ struct AppRuleEditView: View {
     private var locationInfo: String {
         // 2026-12-27: background wake-ups are back (AppLocationRules.swift); the text says what Always does and how to turn it on.
         // 2026-12-28: shown in the Location rule bubble, no longer under the switch.
-        return "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: when both are on, the app opens only when BOTH allow. Off: the place does not block. Smallest circle is about 50 ft. With Location set to Always, the rule updates when you arrive or leave, even while Switchback is closed. You count as inside only when your phone's location is sharp and inside the circle; a rough reading counts as outside. Until your location is known, the app stays blocked."
+        return "Pick a place and a radius: inside it this app is either allowed or blocked. It works together with the times above: when both are on, the app opens only when BOTH allow. Off: the place does not block. Smallest circle is about 50 ft. With Location set to Always, the rule updates when you arrive or leave, even while Switchback is closed; circles under about 330 ft are exact only when you open Switchback. A rough location reading never loosens: an allowed place stays locked and a blocked place stays blocked until a sharp reading. Until your location is known, the app stays blocked."
         + "\n\nTo make it work while Switchback is closed, go to iPhone Settings > Privacy & Security > Location Services > Switchback and choose Always."
         + "\n\nTo set the pin: search for a place, press and hold on the map, or use your current location."
     }
