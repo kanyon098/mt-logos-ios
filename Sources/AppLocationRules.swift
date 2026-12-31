@@ -33,6 +33,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private let store = ManagedSettingsStore()
     private var askedAlways = false
+    /// 2026-12-30: one fresh-fix retry after an old cached reading (see didUpdateLocations).
+    private var staleRetries = 0
     /// iOS limit: 20 monitored regions per app (Apple, CLLocationManager region monitoring). Nothing else in this app uses regions.
     static let maxRings = 20
 
@@ -187,11 +189,9 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     /// Blocked zone: no slack, and when the fix is too rough to be sure we are outside, the zone counts as inside (the app stays blocked).
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
-        defer { NotificationCenter.default.post(name: .mtPlaceChecked, object: nil) }
-        // 2026-12-30: an old cached reading never decides a place (it may be from somewhere else); the next fresh fix does.
-        guard abs(fix.timestamp.timeIntervalSinceNow) <= 120 else { return }
         // 2026-12-29: a reduced (approximate) fix never decides a place: every place rule goes unknown (blocked), like a failed reading.
         if isReducedAccuracy {
+            defer { NotificationCenter.default.post(name: .mtPlaceChecked, object: nil) }
             let rulesStore = AppBlockingRulesStore.shared
             var changed = false
             for (token, rule) in rulesStore.loadAll() where rule.location != nil && rulesStore.locationInside(for: token) != nil {
@@ -201,6 +201,15 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             if changed { ShieldReconciler.reconcile(store) }
             return
         }
+        // 2026-12-30: an old cached reading never decides a place (it may be from somewhere else). requestLocation() is one-shot,
+        // so ask once more for a fresh one; the screen is told "checked" only when a reading really decided (or the retry also failed).
+        if abs(fix.timestamp.timeIntervalSinceNow) > 120 {
+            if staleRetries < 1 { staleRetries += 1; manager.requestLocation() }
+            else { staleRetries = 0; NotificationCenter.default.post(name: .mtPlaceChecked, object: nil) }
+            return
+        }
+        staleRetries = 0
+        defer { NotificationCenter.default.post(name: .mtPlaceChecked, object: nil) }
         // 2026-12-02: remember when and how exactly we last knew where the phone was (numbers only), so a later bug can be told apart from a stale fix.
         UserDefaults(suiteName: "group.com.mtlogos.app")?.set("fixAge0 acc=\(Int(fix.horizontalAccuracy))m", forKey: "mtlogos.loc.lastFix")
         let rulesStore = AppBlockingRulesStore.shared

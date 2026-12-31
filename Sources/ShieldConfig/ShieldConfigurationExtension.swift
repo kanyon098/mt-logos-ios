@@ -17,10 +17,10 @@ import UIKit
    from the ShieldConfiguration returned below. */
 class ShieldConfigurationExtension: ShieldConfigurationDataSource {
     override func configuration(shielding application: Application) -> ShieldConfiguration {
-        mtLogosShieldConfiguration()
+        mtLogosShieldConfiguration(app: true)
     }
     override func configuration(shielding application: Application, in category: ActivityCategory) -> ShieldConfiguration {
-        mtLogosShieldConfiguration()
+        mtLogosShieldConfiguration(app: true)
     }
     override func configuration(shielding webDomain: WebDomain) -> ShieldConfiguration {
         mtLogosShieldConfiguration()
@@ -34,7 +34,7 @@ class ShieldConfigurationExtension: ShieldConfigurationDataSource {
    subtitle text per "just a black screen with the logo." Button labels/colors
    are left unset so iOS's own default ("Close") still applies; only the
    background and icon are actually being customized here. */
-private func mtLogosShieldConfiguration() -> ShieldConfiguration {
+private func mtLogosShieldConfiguration(app: Bool = false) -> ShieldConfiguration {
     // 2026-12-03 DNS guard: while Switchback DNS is off (and the guard is on), say how to turn it back on.
     let g = UserDefaults(suiteName: "group.com.mtlogos.app")
     if g?.bool(forKey: "mtlogos.dnsGuard.dnsOff") == true, g?.bool(forKey: "mtlogos.desired.adultContent") == true,
@@ -44,6 +44,17 @@ private func mtLogosShieldConfiguration() -> ShieldConfiguration {
             icon: UIImage(named: "ShieldLogo"),
             title: ShieldConfiguration.Label(text: "Switchback DNS is off", color: .white),
             subtitle: ShieldConfiguration.Label(text: "Turn it back on: Settings > General > VPN & Device Management > DNS > Switchback. Then open Switchback.", color: .lightGray)
+        )
+    }
+    // 2026-12-30 (Kanyon's report: Instagram stayed blocked in its time window and the screen did not say why): one fixed line on
+    // app shields pointing to the screen that does say why (times vs place). Fixed text only: this extension has no App Group
+    // entitlement (project.yml ShieldConfig), so it cannot read the per-app reason. Changes the Nov 16 "logo only" look; undo = drop it.
+    if app {
+        return ShieldConfiguration(
+            backgroundColor: .black,
+            icon: UIImage(named: "ShieldLogo"),
+            title: ShieldConfiguration.Label(text: "Blocked by your Switchback rule", color: .white),
+            subtitle: ShieldConfiguration.Label(text: "Open Switchback > App rules to see if it is the time or the place.", color: .lightGray)
         )
     }
     return ShieldConfiguration(

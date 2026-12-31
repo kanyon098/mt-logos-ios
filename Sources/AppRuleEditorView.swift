@@ -544,7 +544,13 @@ struct AppRuleEditView: View {
     }
 
     private func placeNowText(_ loc: LocationRule) -> String {
-        "Place: " + (loc.allowInside ? "allowed within " : "blocked within ") + Self.radiusText(loc.radiusMeters) + "."
+        "Place: " + (loc.allowInside ? "allowed within " : "blocked within ") + Self.exactText(loc.radiusMeters) + "."
+    }
+    /// Same units as the distance line (feet under 1,000 ft, else miles with two decimals), so the two can be compared.
+    private static func exactText(_ meters: Double) -> String {
+        let feet = meters * 3.28084
+        if feet < 1000 { return "\(Int((feet / 10).rounded()) * 10) ft" }
+        return String(format: "%.2f mi", meters / 1609.34)
     }
     /// The live distance is for the pin on screen; only shown while that is still the saved pin.
     private func distanceNowText(_ loc: LocationRule) -> String? {
@@ -567,7 +573,8 @@ struct AppRuleEditView: View {
         guard let loc = rule.location else { distanceText = nil; return }
         Task { @MainActor in
             if let mi = await BlockLocation.shared.distanceMiles(toLat: loc.lat, lng: loc.lng) {
-                distanceText = mi < 0.1 ? "You are at this pin." : String(format: "You are %.1f mi from this pin.", mi)
+                // 2026-12-30: feet up close and two decimals for miles, so it never reads "at this pin" or "0.3 mi" while outside a 0.3 mi circle.
+                distanceText = "You are " + Self.exactText(mi * 1609.34) + " from this pin."
             } else {
                 distanceText = nil
             }
