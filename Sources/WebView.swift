@@ -166,6 +166,8 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         webView.configuration.userContentController.add(self, name: "widgetData")
         // Skopo voice bubble (2026-12-05): native speech-to-text — see SpeechBridge.swift.
         webView.configuration.userContentController.add(self, name: "speech")
+        // "Edit window opens" local notification (2026-12-30) — see LocalNotify.swift.
+        webView.configuration.userContentController.add(self, name: "localNotify")
         // A shield picked in an earlier session should still be in force on this one —
         // DnsFilter has no equivalent because NEDNSSettingsManager's setting already
         // persists itself at the OS level; ManagedSettingsStore does too, but applying it
@@ -280,6 +282,15 @@ final class WebViewStore: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         }
         if message.name == "speech" {
             SpeechBridge.shared.handle((message.body as? String) ?? "cancel")
+            return
+        }
+        if message.name == "localNotify" {
+            LocalNotify.handle((message.body as? String) ?? "") { result in
+                let json = (try? JSONSerialization.data(withJSONObject: result)).flatMap { String(data: $0, encoding: .utf8) } ?? "{\"ok\":false}"
+                DispatchQueue.main.async {
+                    AppDelegate.shared?.webView?.evaluateJavaScript("window.__localNotifyResult && window.__localNotifyResult(\(json))")
+                }
+            }
             return
         }
         if message.name == "apnsRegister" {
