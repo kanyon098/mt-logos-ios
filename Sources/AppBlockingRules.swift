@@ -279,6 +279,19 @@ final class AppBlockingRulesStore {
         if let inside { defaults?.set(inside, forKey: k) } else { defaults?.removeObject(forKey: k) }
     }
 
+    /// 2026-12-30 (Kanyon: "in the right time window ... and yet the block has not lifted"): when and how the place answer was last
+    /// decided, so the rule screen can say it plainly. On this phone only; numbers only (time, reading error in metres, source), no position.
+    /// source: "gps" (a sharp reading), "rough" (a reading too rough to tell), "ring" (iOS's rough area alert).
+    func setPlaceNote(source: String, accuracy: Double?, for token: ApplicationToken, at now: Date = Date()) {
+        var d: [String: Any] = ["src": source, "t": now.timeIntervalSince1970]
+        if let accuracy { d["acc"] = accuracy }
+        defaults?.set(d, forKey: "mtlogos.locNote." + tokenKey(token))
+    }
+    func placeNote(for token: ApplicationToken) -> (source: String, at: Date, accuracy: Double?)? {
+        guard let d = defaults?.dictionary(forKey: "mtlogos.locNote." + tokenKey(token)), let s = d["src"] as? String, let t = d["t"] as? Double else { return nil }
+        return (s, Date(timeIntervalSince1970: t), d["acc"] as? Double)
+    }
+
     func removeRule(for token: ApplicationToken) {
         var all = loadAll()
         all.removeValue(forKey: token)
@@ -767,6 +780,15 @@ enum RuleDecision {
         case .inBlockedPlace: return "Blocked now: you are in a blocked place"
         case .unknownPlace: return "Blocked now: your place is not known yet"
         case .limitReached: return "Blocked now: your time limit is used up"
+        }
+    }
+    /// 2026-12-30: one short "what to do" line for the rule screen (nil when there is nothing to do).
+    static func fix(_ r: RuleBlockReason) -> String? {
+        switch r {
+        case .outsidePlace: return "Opens inside the circle. Already there? Tap Check my place."
+        case .unknownPlace: return "Tap Check my place. Needs Location: Always, Precise on."
+        case .inBlockedPlace: return "Opens once you leave the circle."
+        default: return nil
         }
     }
     /// The same decision for one saved rule, read from the stores right now (used by the rule screen).

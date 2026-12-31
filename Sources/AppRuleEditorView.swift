@@ -40,7 +40,8 @@ struct AppRuleListView: View {
                     canEdit: canEdit,
                     layerLocking: layerLocking,
                     isPending: stillPending.contains(token),
-                    reasonText: { RuleDecision.text(RuleDecision.nowReason(token: token, rule: AppBlockingRulesStore.shared.rule(for: token))) },
+                    nowReason: { RuleDecision.nowReason(token: token, rule: AppBlockingRulesStore.shared.rule(for: token)) },
+                    placeNote: { AppBlockingRulesStore.shared.placeNote(for: token) },
                     unlockNow: unlockNow,
                     savedRule: { AppBlockingRulesStore.shared.rule(for: token) },
                     onConfirm: { confirmed in
@@ -119,12 +120,20 @@ struct AppRuleEditView: View {
     @Environment(\.presentationMode) private var presentation
 
     /// 2026-12-02: plain "why is this app blocked right now" line (nil for an app that is not blocked yet).
-    let reasonText: (() -> String)?
+    /// 2026-12-30: the reason itself, so the screen can also say which half (times or place) blocks and what to do.
+    let nowReason: (() -> RuleBlockReason)?
+    /// 2026-12-30: when and how the place answer was last decided (AppBlockingRulesStore.placeNote).
+    let placeNote: (() -> (source: String, at: Date, accuracy: Double?)?)?
+    /// 2026-12-30: redraws the "why" lines when a place reading lands; true while Check my place waits.
+    @State private var placeTick = 0
+    @State private var checkingPlace = false
 
-    init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, reasonText: (() -> String)? = nil,
+    init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, nowReason: (() -> RuleBlockReason)? = nil,
+         placeNote: (() -> (source: String, at: Date, accuracy: Double?)?)? = nil,
          unlockNow: @escaping (@escaping (Bool) -> Void) -> Void, savedRule: @escaping () -> AppBlockRule,
          onConfirm: @escaping (AppBlockRule) -> Void = { _ in }, onChange: @escaping (AppBlockRule) -> Void) {
-        self.reasonText = reasonText
+        self.nowReason = nowReason
+        self.placeNote = placeNote
         // 2026-12-06: a brand-new (pending) app starts with NOTHING chosen: Full block is off until he turns it on.
         var start = Self.explicit(rule)
         if isPending { start.fullBlockFlag = false }
@@ -163,6 +172,16 @@ struct AppRuleEditView: View {
         .disabled(checking)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             needsPrecise = LocationRuleMonitor.shared.needsPreciseLocation
+            placeTick += 1
+        }
+        // 2026-12-30: a place reading finished: redraw the reason and the place lines.
+        .onReceive(NotificationCenter.default.publisher(for: .mtPlaceChecked)) { _ in
+            placeTick += 1
+            checkingPlace = false
+        }
+        // 2026-12-30: opening a saved place rule reads the place now and shows how far the pin is (was only shown after moving the pin).
+        .onAppear {
+            if !isPending, savedRule().location != nil { checkPlace() }
         }
         .navigationTitle("App rules")
         .navigationBarTitleDisplayMode(.inline)
@@ -251,9 +270,25 @@ struct AppRuleEditView: View {
         if dirty {
             Section { Text("Not saved yet. Nothing changes until you tap Done.").font(.caption).foregroundColor(.orange) }
         }
-        if !isPending, let reasonText {
+        if !isPending, let nowReason {
+            // 2026-12-30 (Kanyon: "in the right time window ... and yet the block has not lifted"): say which half blocks and what to do.
+            let _ = placeTick
+            let reason = nowReason()
+            let saved = savedRule()
             Section {
-                Text(reasonText()).font(.subheadline.weight(.semibold))
+                Text(RuleDecision.text(reason)).font(.subheadline.weight(.semibold))
+                if !saved.isFullyBlocked, !saved.unlockWindows.isEmpty {
+                    Text(timesNowText(saved)).font(.caption)
+                }
+                if !saved.isFullyBlocked, let loc = saved.location {
+                    Text(placeNowText(loc)).font(.caption)
+                    if let checked = placeCheckedText() { Text(checked).font(.caption).foregroundColor(.secondary) }
+                }
+                if let fix = RuleDecision.fix(reason) { Text(fix).font(.caption) }
+                if !saved.isFullyBlocked, saved.location != nil {
+                    Button(checkingPlace ? "Checking your place..." : "Check my place") { checkPlace() }
+                        .disabled(checkingPlace)
+                }
             }
         }
         if isPending {
@@ -478,6 +513,40 @@ struct AppRuleEditView: View {
                 if onlyIfEmpty && rule.location != nil { return }
                 setPin(CLLocationCoordinate2D(latitude: here.lat, longitude: here.lng))
             }
+        }
+    }
+
+    // MARK: why lines (2026-12-30)
+
+    /// Asks for a fresh place reading (the place monitor decides and stores it) and a fresh distance to the pin.
+    private func checkPlace() {
+        checkingPlace = true
+        LocationRuleMonitor.shared.sync()
+        refreshDistance()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { checkingPlace = false; placeTick += 1 }   // no answer: stop waiting
+    }
+
+    private func timesNowText(_ r: AppBlockRule) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        return r.unlockWindows.contains { $0.contains(minuteOfDay: m) } ? "Times: open now." : "Times: closed now."
+    }
+
+    private func placeNowText(_ loc: LocationRule) -> String {
+        let zone = (loc.allowInside ? "Allowed within " : "Blocked within ") + Self.radiusText(loc.radiusMeters) + " of the pin."
+        // The live distance is for the pin on screen; only show it when that is still the saved pin.
+        if let d = distanceText, rule.location?.lat == loc.lat, rule.location?.lng == loc.lng { return "Place: " + d + " " + zone }
+        return "Place: " + zone
+    }
+
+    private func placeCheckedText() -> String? {
+        guard let n = placeNote?() else { return nil }
+        let f = DateFormatter(); f.timeStyle = .short; f.dateStyle = Calendar.current.isDateInToday(n.at) ? .none : .short
+        let when = f.string(from: n.at)
+        switch n.source {
+        case "rough": return "Checked \(when): reading too rough (\(n.accuracy.map { "±" + Self.radiusText($0) } ?? "?"))."
+        case "ring": return "Checked \(when) by area alert; a GPS check follows."
+        default: return "Checked \(when)" + (n.accuracy.map { " (±" + Self.radiusText($0) + ")." } ?? ".")
         }
     }
 

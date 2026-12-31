@@ -22,6 +22,11 @@ import UIKit
    closed. Needs "Always" access (Info.plist key NSLocationAlwaysAndWhenInUseUsageDescription, project.yml). No location background mode:
    region monitoring does not need one. Asked in two steps: While Using first, then Always once. iOS shows its own occasional
    "using your location in the background" reminder while Always is on; apps cannot hide it. UNCOMPILED. */
+extension Notification.Name {
+    /// 2026-12-30: a place reading finished (or failed); the rule screen redraws its "why" lines.
+    static let mtPlaceChecked = Notification.Name("mtlogos.placeChecked")
+}
+
 final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     static let shared = LocationRuleMonitor()
 
@@ -119,7 +124,8 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         if untrusted { for (token, _) in wanted { rulesStore.setLocationInside(nil, for: token) } }
         for (token, _) in wanted { reconcile(token) }
         // 2026-12-29 (checker): reconcile(token) touches only the app shield; the full pass also re-blocks each rule's website half.
-        if untrusted { ShieldReconciler.reconcile(store) }
+        // 2026-12-30: always run it, so each app's block-screen reason (ShieldReconciler) matches what was just applied.
+        ShieldReconciler.reconcile(store)
     }
 
     private func token(forRegion id: String) -> ApplicationToken? {
@@ -136,11 +142,12 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
         } else if let inside, let loc = AppBlockingRulesStore.shared.rule(for: token).location {
             if inside != loc.allowInside {
                 AppBlockingRulesStore.shared.setLocationInside(inside, for: token)   // tightens: outside an allowed zone, inside a blocked one
-                // A blocked zone can be smaller than its ring (100 m floor): a sharp fix may show the phone is still outside it (checker).
-                if inside && !loc.allowInside { manager.requestLocation() }
-            } else {
-                manager.requestLocation()   // would loosen: only a sharp fix inside (or clearly outside) the circle may lift it
+                AppBlockingRulesStore.shared.setPlaceNote(source: "ring", accuracy: nil, for: token)
             }
+            // 2026-12-30 (Kanyon's Instagram case: in the time window, place rule still "outside"): EVERY ring answer is followed by a GPS fix,
+            // and the fix has the last word. Before, a ring "outside" for an allowed zone was stored with no fix asked for, so a rough or late
+            // ring answer (sync() asks the ring state on every foreground) could overwrite a good GPS "inside" and stay until the next fix.
+            manager.requestLocation()
         }
         reconcile(token)
         ShieldReconciler.reconcile(store)   // also the rule's website half (reconcile above only touches the app shield)
@@ -174,10 +181,14 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     // MARK: - CLLocationManagerDelegate
 
     /// One fresh fix decides inside or outside for every rule, both ways. Allowed zone (2026-12-29, precise pin): inside only when the fix is
-    /// inside the circle AND sharp (error no bigger than the circle, or 30 m for small ones); rougher = outside (blocked). Same rule as unlock places.
+    /// inside the circle AND sharp (error no bigger than the circle, or 30 m for small ones); rougher = not known (blocked), or outside when
+    /// clearly outside even with the error (2026-12-30). Same strictness as unlock places.
     /// Blocked zone: no slack, and when the fix is too rough to be sure we are outside, the zone counts as inside (the app stays blocked).
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let fix = locations.last, fix.horizontalAccuracy >= 0 else { return }
+        defer { NotificationCenter.default.post(name: .mtPlaceChecked, object: nil) }
+        // 2026-12-30: an old cached reading never decides a place (it may be from somewhere else); the next fresh fix does.
+        guard abs(fix.timestamp.timeIntervalSinceNow) <= 120 else { return }
         // 2026-12-29: a reduced (approximate) fix never decides a place: every place rule goes unknown (blocked), like a failed reading.
         if isReducedAccuracy {
             let rulesStore = AppBlockingRulesStore.shared
@@ -197,12 +208,18 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             guard let l = rule.location else { continue }
             let d = fix.distance(from: CLLocation(latitude: l.lat, longitude: l.lng))
             let acc = max(fix.horizontalAccuracy, 0)
-            let inside: Bool
+            let inside: Bool?
             if l.allowInside {
                 let sharp = acc <= max(l.radiusMeters, 30)
-                inside = sharp && d <= l.radiusMeters
+                // 2026-12-30: a reading too rough to tell (could be inside) is "not known" (still blocked), not "outside", so the screen
+                // says the truth. Clearly outside even allowing for the error stays "outside".
+                if sharp { inside = d <= l.radiusMeters }
+                else if (d - acc) > l.radiusMeters { inside = false }
+                else { inside = nil }
+                rulesStore.setPlaceNote(source: sharp ? "gps" : "rough", accuracy: acc, for: token)
             } else {
                 inside = (d - acc) <= l.radiusMeters   // 2026-12-29 (checker): error not capped; if you could be inside, it stays blocked
+                rulesStore.setPlaceNote(source: "gps", accuracy: acc, for: token)
             }
             if rulesStore.locationInside(for: token) != inside {
                 rulesStore.setLocationInside(inside, for: token)
@@ -215,6 +232,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
     // 2026-12-27: failures are remembered (error code and time only, no position) so a later "rule did not apply" can be traced.
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         UserDefaults(suiteName: "group.com.mtlogos.app")?.set("fixFail code=\((error as NSError).code) t=\(Int(Date().timeIntervalSince1970))", forKey: "mtlogos.loc.lastFail")
+        NotificationCenter.default.post(name: .mtPlaceChecked, object: nil)   // 2026-12-30: the rule screen stops waiting
     }
     func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
         UserDefaults(suiteName: "group.com.mtlogos.app")?.set("ringFail code=\((error as NSError).code) rings=\(manager.monitoredRegions.count) t=\(Int(Date().timeIntervalSince1970))", forKey: "mtlogos.loc.lastRingFail")
