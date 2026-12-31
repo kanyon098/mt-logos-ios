@@ -242,6 +242,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
 
     // 2026-12-27: failures are remembered (error code and time only, no position) so a later "rule did not apply" can be traced.
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        staleRetries = 0   // 2026-12-30: the next old reading gets its one retry again
         UserDefaults(suiteName: "group.com.mtlogos.app")?.set("fixFail code=\((error as NSError).code) t=\(Int(Date().timeIntervalSince1970))", forKey: "mtlogos.loc.lastFail")
         NotificationCenter.default.post(name: .mtPlaceChecked, object: nil)   // 2026-12-30: the rule screen stops waiting
     }

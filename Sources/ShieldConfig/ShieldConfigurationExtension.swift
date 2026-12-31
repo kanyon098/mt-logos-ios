@@ -54,7 +54,7 @@ private func mtLogosShieldConfiguration(app: Bool = false) -> ShieldConfiguratio
             backgroundColor: .black,
             icon: UIImage(named: "ShieldLogo"),
             title: ShieldConfiguration.Label(text: "Blocked by your Switchback rule", color: .white),
-            subtitle: ShieldConfiguration.Label(text: "Open Switchback > App rules to see if it is the time or the place.", color: .lightGray)
+            subtitle: ShieldConfiguration.Label(text: "Open Switchback > App rules to see why.", color: .lightGray)
         )
     }
     return ShieldConfiguration(
