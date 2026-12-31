@@ -290,6 +290,10 @@ struct AppRuleEditView: View {
                     if let checked = placeCheckedText() { Text(checked).font(.caption).foregroundColor(.secondary) }
                 }
                 if let fix = RuleDecision.fix(reason) { Text(fix).font(.caption) }
+                // 2026-12-30 (Kanyon: "when the user sets unlock times that app is unlocked, that full block turns off"): a rule saved with both on.
+                if saved.isFullyBlocked, !saved.unlockWindows.isEmpty || saved.location != nil {
+                    Text("Full block is on, so the settings below are ignored. Turn it off to use them.").font(.caption)
+                }
                 if !saved.isFullyBlocked, saved.location != nil {
                     Button(checkingPlace ? "Checking your place..." : "Check my place") { checkPlace() }
                         .disabled(checkingPlace)
@@ -306,7 +310,7 @@ struct AppRuleEditView: View {
     // Full block, unlock times (if on), place (if on), time limit. A switch that is OFF never blocks anything.
     private var fullBlockSection: some View {
         Section {
-            ruleToggle("Full block", info: "On: this app is blocked all day, every day, and the settings below are ignored. Off: the times and place below decide, and any you leave off do not block.",
+            ruleToggle("Full block", info: "On: this app is blocked all day, every day, and the settings below are ignored. Setting unlock times or a place turns it off. Off: the times and place below decide, and any you leave off do not block.",
                        isOn: Binding(get: { rule.isFullyBlocked }, set: { on in rule.fullBlockFlag = on }))
         }
     }
@@ -314,7 +318,7 @@ struct AppRuleEditView: View {
     // 2026-12-08, Kanyon: the unlock windows belong to this switch, so they sit directly under it.
     private var timesSection: some View {
         Section {
-            ruleToggle("Unlock at specific times", info: "On: the app opens only during the times you set below. Off: times do not block it.",
+            ruleToggle("Unlock at specific times", info: "On: the app opens only during the times you set below, and Full block turns off. Off: times do not block it.",
                        isOn: Binding(get: { !rule.unlockWindows.isEmpty }, set: { on in setTimes(on) }).animation())
             if !rule.unlockWindows.isEmpty {
                 ForEach(rule.unlockWindows.indices, id: \.self) { i in
@@ -328,7 +332,10 @@ struct AppRuleEditView: View {
                 Text("Each window must end by 23:59.")
                     .font(.caption2)
                     .foregroundColor(.secondary)
-                Button("+ Add another window") { rule.unlockWindows.append(TimeWindow(startMinute: 8*60, endMinute: 20*60)) }
+                Button("+ Add another window") {
+                    rule.unlockWindows.append(TimeWindow(startMinute: 8*60, endMinute: 20*60))
+                    rule.fullBlockFlag = false   // 2026-12-30: setting unlock times means the app is meant to open at them
+                }
             }
         }
     }
@@ -355,7 +362,7 @@ struct AppRuleEditView: View {
             Section("Location") {
                 Picker("Inside the circle", selection: Binding(
                     get: { rule.location?.allowInside ?? true },
-                    set: { v in if var l = rule.location { l.allowInside = v; rule.location = l } }
+                    set: { v in if var l = rule.location, l.allowInside != v { l.allowInside = v; rule.location = l; rule.fullBlockFlag = false } }
                 )) {
                     Text("App allowed").tag(true)
                     Text("App blocked").tag(false)
@@ -380,7 +387,7 @@ struct AppRuleEditView: View {
                         Text("Radius: \(Self.radiusText(loc.radiusMeters))")
                         Slider(value: Binding(
                             get: { rule.location?.radiusMeters ?? loc.radiusMeters },
-                            set: { v in if var l = rule.location { l.radiusMeters = v; rule.location = l } }
+                            set: { v in if var l = rule.location, l.radiusMeters != v { l.radiusMeters = v; rule.location = l; rule.fullBlockFlag = false } }
                         ), in: LocationRule.minRadiusMeters...5000, step: 5)
                     }
                     // 2026-12-30: the status card at the top already shows the distance to the saved pin; here only for a new or moved pin.
@@ -498,7 +505,8 @@ struct AppRuleEditView: View {
     private func windowBinding(_ i: Int) -> Binding<TimeWindow> {
         Binding(
             get: { rule.unlockWindows.indices.contains(i) ? rule.unlockWindows[i] : TimeWindow(startMinute: 8*60, endMinute: 20*60) },
-            set: { w in if rule.unlockWindows.indices.contains(i) { rule.unlockWindows[i] = w } }
+            // 2026-12-30: a real edit of a window turns Full block off (a write of the same value changes nothing).
+            set: { w in if rule.unlockWindows.indices.contains(i), rule.unlockWindows[i] != w { rule.unlockWindows[i] = w; rule.fullBlockFlag = false } }
         )
     }
 
