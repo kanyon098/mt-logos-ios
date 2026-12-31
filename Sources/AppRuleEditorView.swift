@@ -127,6 +127,7 @@ struct AppRuleEditView: View {
     /// 2026-12-30: redraws the "why" lines when a place reading lands; true while Check my place waits.
     @State private var placeTick = 0
     @State private var checkingPlace = false
+    @State private var checkRun = 0
 
     init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, nowReason: (() -> RuleBlockReason)? = nil,
          placeNote: (() -> (source: String, at: Date, accuracy: Double?)?)? = nil,
@@ -179,6 +180,8 @@ struct AppRuleEditView: View {
             placeTick += 1
             checkingPlace = false
         }
+        // Keeps "Times: open/closed now" and the reason current while the screen stays open (window edges like 8:00 and 8:30 PM).
+        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { _ in placeTick += 1 }
         // 2026-12-30: opening a saved place rule reads the place now and shows how far the pin is (was only shown after moving the pin).
         .onAppear {
             if !isPending, savedRule().location != nil { checkPlace() }
@@ -282,6 +285,7 @@ struct AppRuleEditView: View {
                 }
                 if !saved.isFullyBlocked, let loc = saved.location {
                     Text(placeNowText(loc)).font(.caption)
+                    if let far = distanceNowText(loc) { Text(far).font(.caption) }
                     if let checked = placeCheckedText() { Text(checked).font(.caption).foregroundColor(.secondary) }
                 }
                 if let fix = RuleDecision.fix(reason) { Text(fix).font(.caption) }
@@ -521,9 +525,12 @@ struct AppRuleEditView: View {
     /// Asks for a fresh place reading (the place monitor decides and stores it) and a fresh distance to the pin.
     private func checkPlace() {
         checkingPlace = true
+        checkRun += 1
+        let run = checkRun
         LocationRuleMonitor.shared.sync()
         refreshDistance()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { checkingPlace = false; placeTick += 1 }   // no answer: stop waiting
+        // No answer in 15 s: stop waiting (only for this check, not a later one).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if run == checkRun { checkingPlace = false; placeTick += 1 } }
     }
 
     private func timesNowText(_ r: AppBlockRule) -> String {
@@ -533,10 +540,12 @@ struct AppRuleEditView: View {
     }
 
     private func placeNowText(_ loc: LocationRule) -> String {
-        let zone = (loc.allowInside ? "Allowed within " : "Blocked within ") + Self.radiusText(loc.radiusMeters) + " of the pin."
-        // The live distance is for the pin on screen; only show it when that is still the saved pin.
-        if let d = distanceText, rule.location?.lat == loc.lat, rule.location?.lng == loc.lng { return "Place: " + d + " " + zone }
-        return "Place: " + zone
+        "Place: " + (loc.allowInside ? "allowed within " : "blocked within ") + Self.radiusText(loc.radiusMeters) + "."
+    }
+    /// The live distance is for the pin on screen; only shown while that is still the saved pin.
+    private func distanceNowText(_ loc: LocationRule) -> String? {
+        guard let d = distanceText, rule.location?.lat == loc.lat, rule.location?.lng == loc.lng else { return nil }
+        return d
     }
 
     private func placeCheckedText() -> String? {

@@ -147,6 +147,7 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
             // 2026-12-30 (Kanyon's Instagram case: in the time window, place rule still "outside"): EVERY ring answer is followed by a GPS fix,
             // and the fix has the last word. Before, a ring "outside" for an allowed zone was stored with no fix asked for, so a rough or late
             // ring answer (sync() asks the ring state on every foreground) could overwrite a good GPS "inside" and stay until the next fix.
+            // If this fix fails or comes back stale, the ring's tightening answer stays (fails closed, never loosens).
             manager.requestLocation()
         }
         reconcile(token)
@@ -216,10 +217,11 @@ final class LocationRuleMonitor: NSObject, CLLocationManagerDelegate {
                 if sharp { inside = d <= l.radiusMeters }
                 else if (d - acc) > l.radiusMeters { inside = false }
                 else { inside = nil }
-                rulesStore.setPlaceNote(source: sharp ? "gps" : "rough", accuracy: acc, for: token)
+                rulesStore.setPlaceNote(source: inside == nil ? "rough" : "gps", accuracy: acc, for: token)
             } else {
                 inside = (d - acc) <= l.radiusMeters   // 2026-12-29 (checker): error not capped; if you could be inside, it stays blocked
-                rulesStore.setPlaceNote(source: "gps", accuracy: acc, for: token)
+                let sure = (d - acc) > l.radiusMeters || acc <= max(l.radiusMeters, 30)
+                rulesStore.setPlaceNote(source: sure ? "gps" : "rough", accuracy: acc, for: token)
             }
             if rulesStore.locationInside(for: token) != inside {
                 rulesStore.setLocationInside(inside, for: token)
