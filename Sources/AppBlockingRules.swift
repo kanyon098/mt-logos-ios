@@ -786,7 +786,7 @@ enum RuleDecision {
     static func fix(_ r: RuleBlockReason) -> String? {
         switch r {
         case .outsidePlace: return "Opens inside the circle. Already there? Tap Check my place."
-        case .unknownPlace: return "Tap Check my place. Needs Precise Location on."
+        case .unknownPlace: return "Tap Check my place. Needs Location on, with Precise."
         case .inBlockedPlace: return "Opens once you leave the circle."
         default: return nil
         }

@@ -128,6 +128,7 @@ struct AppRuleEditView: View {
     @State private var placeTick = 0
     @State private var checkingPlace = false
     @State private var checkRun = 0
+    private let refreshTimer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     init(rule: AppBlockRule, canEdit: Bool, layerLocking: Bool = false, isPending: Bool = false, nowReason: (() -> RuleBlockReason)? = nil,
          placeNote: (() -> (source: String, at: Date, accuracy: Double?)?)? = nil,
@@ -181,7 +182,7 @@ struct AppRuleEditView: View {
             checkingPlace = false
         }
         // Keeps "Times: open/closed now" and the reason current while the screen stays open (window edges like 8:00 and 8:30 PM).
-        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { _ in placeTick += 1 }
+        .onReceive(refreshTimer) { _ in placeTick += 1 }
         // 2026-12-30: opening a saved place rule reads the place now and shows how far the pin is (was only shown after moving the pin).
         .onAppear {
             if !isPending, savedRule().location != nil { checkPlace() }
@@ -382,7 +383,10 @@ struct AppRuleEditView: View {
                             set: { v in if var l = rule.location { l.radiusMeters = v; rule.location = l } }
                         ), in: LocationRule.minRadiusMeters...5000, step: 5)
                     }
-                    if let distanceText { Text(distanceText).font(.caption).foregroundColor(.secondary) }
+                    // 2026-12-30: the status card at the top already shows the distance to the saved pin; here only for a new or moved pin.
+                    if let distanceText, isPending || savedRule().isFullyBlocked || savedRule().location != rule.location {
+                        Text(distanceText).font(.caption).foregroundColor(.secondary)
+                    }
                 } else {
                     Text("Press and hold on the map to drop a pin.").font(.caption).foregroundColor(.secondary)
                 }
