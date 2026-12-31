@@ -315,11 +315,12 @@ targets:
         # 45 (2026-11-27): same code as 44 plus the approved Switchback app icon (asset catalog only); version stays 5.0.0 so build 44 in review is untouched.
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
+        # 86 (2026-12-30): app-rule place fixes (Kanyon: in the time window, Instagram still blocked by place): GPS fix has the last word after ring answers, old readings retried, rule screen says times vs place; plus local commits since 85 (precise pin, Precise Location, i bubbles, place search).
         # 76 (2026-12-08): App rules screen saves nothing until Done; one lock question.
         # 75 (2026-12-08): App rules: pick place and times before locking; unlock windows under their switch.
         # 85 (2026-12-27): location rules apply with Switchback closed (Always + geofences back, 20-ring cap); Blocking status reads live Screen Time state.
         MARKETING_VERSION: "5.0.5"
-        CURRENT_PROJECT_VERSION: "85"
+        CURRENT_PROJECT_VERSION: "86"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"          # iPhone only
         DEVELOPMENT_TEAM: QKPAT27SX9          # Mt. Logos, LLC
@@ -455,7 +456,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.5"
-        CURRENT_PROJECT_VERSION: "85"
+        CURRENT_PROJECT_VERSION: "86"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -539,7 +540,7 @@ targets:
         # 44 (2026-11-27): same code as 43, rebuilt as 5.0.0 so it attaches to the 5.0.0 version on App Store Connect (version/build numbers only).
         # 43 (2026-11-26): version 4.5.7: per-app location rules (map allow/block), uninstall/App Store switch read fix. Kanyon gave go to upload to TestFlight.
         MARKETING_VERSION: "5.0.5"
-        CURRENT_PROJECT_VERSION: "85"
+        CURRENT_PROJECT_VERSION: "86"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
@@ -576,7 +577,7 @@ targets:
         PRODUCT_NAME: "MtLogos Widget"
         # Must match the main target's version exactly (same rule as the other extensions).
         MARKETING_VERSION: "5.0.5"
-        CURRENT_PROJECT_VERSION: "85"
+        CURRENT_PROJECT_VERSION: "86"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: QKPAT27SX9
